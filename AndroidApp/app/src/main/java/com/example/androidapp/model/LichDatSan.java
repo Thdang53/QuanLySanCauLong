@@ -14,6 +14,11 @@ public class LichDatSan {
     private String trangThai;   // CHO_DUYET, DA_COC, DANG_CHOI, HOAN_THANH, DA_HUY
     private String nhanVienThu;
     private boolean daDanhGia;
+    private String chiTietDichVu = "";
+    private int tienDichVuDaTraQR = 0;
+    private long startTimeMillis = 0L;
+    private int soSaoDanhGia = 0;
+    private String nhanXetDanhGia = "";
 
     public LichDatSan(int id, int maSan, String tenSan, String tenKhach, String soDienThoai,
                       String gioMoc, String khungGio, int tienSan, int tienCoc30,
@@ -31,6 +36,11 @@ public class LichDatSan {
         this.trangThai = trangThai;
         this.nhanVienThu = nhanVienThu;
         this.daDanhGia = daDanhGia;
+        if (tienDichVu == 20000) {
+            this.chiTietDichVu = "2× Nước suối Aquafina";
+        } else if (tienDichVu == 15000) {
+            this.chiTietDichVu = "1× Nước chanh muối Revive";
+        }
     }
 
     public int getId() { return id; }
@@ -50,4 +60,23 @@ public class LichDatSan {
     public void setNhanVienThu(String nhanVienThu) { this.nhanVienThu = nhanVienThu; }
     public boolean isDaDanhGia() { return daDanhGia; }
     public void setDaDanhGia(boolean daDanhGia) { this.daDanhGia = daDanhGia; }
+    public String getChiTietDichVu() { return chiTietDichVu; }
+    public void setChiTietDichVu(String chiTietDichVu) { this.chiTietDichVu = chiTietDichVu; }
+    public int getTienDichVuDaTraQR() { return tienDichVuDaTraQR; }
+    public void setTienDichVuDaTraQR(int tienDichVuDaTraQR) { this.tienDichVuDaTraQR = tienDichVuDaTraQR; }
+    public long getStartTimeMillis() { return startTimeMillis; }
+    public void setStartTimeMillis(long startTimeMillis) { this.startTimeMillis = startTimeMillis; }
+    public int getSoSaoDanhGia() { return soSaoDanhGia; }
+    public void setSoSaoDanhGia(int soSaoDanhGia) { this.soSaoDanhGia = soSaoDanhGia; }
+    public String getNhanXetDanhGia() { return nhanXetDanhGia; }
+    public void setNhanXetDanhGia(String nhanXetDanhGia) { this.nhanXetDanhGia = nhanXetDanhGia; }
+
+    public void appendDichVu(String tenMon, int soLuong) {
+        String entry = soLuong + "× " + tenMon;
+        if (chiTietDichVu == null || chiTietDichVu.trim().isEmpty()) {
+            chiTietDichVu = entry;
+        } else {
+            chiTietDichVu = chiTietDichVu + ", " + entry;
+        }
+    }
 }

@@ -27,7 +27,7 @@
         <activity
             android:name=".DaviesArenaActivity"
             android:label="Davies Arena"
-            android:exported="false" />
+            android:exported="true" />
 
         <!-- Màn hình bài tập cũ -->
         <activity

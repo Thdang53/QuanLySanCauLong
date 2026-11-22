@@ -18,8 +18,35 @@ import java.util.Map;
  */
 public class SqlServerBackend {
 
-    private static final String SQL_SERVER = ".\\SQLEXPRESS";
+    private static String SQL_SERVER = detectSqlServerInstance();
     private static final String DB_NAME = "BadmintonDB";
+
+    private static String detectSqlServerInstance() {
+        String[] candidates = {".\\SQLEXPRESS", ".\\SQL2025", "localhost"};
+        for (String candidate : candidates) {
+            try {
+                ProcessBuilder pb = new ProcessBuilder(
+                        "sqlcmd", "-S", candidate, "-h", "-1", "-W", "-Q", "SET NOCOUNT ON; SELECT 1;"
+                );
+                pb.redirectErrorStream(true);
+                Process p = pb.start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
+                String line;
+                boolean ok = false;
+                while ((line = reader.readLine()) != null) {
+                    if ("1".equals(line.trim())) {
+                        ok = true;
+                        break;
+                    }
+                }
+                p.waitFor();
+                if (ok) {
+                    return candidate;
+                }
+            } catch (Exception ignored) {}
+        }
+        return ".\\SQLEXPRESS";
+    }
 
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", 8080), 0);

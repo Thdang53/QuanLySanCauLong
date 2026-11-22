@@ -103,13 +103,13 @@ public class SqlServerHelper {
     }
 
     private String normalizeDisplayName(String username, String rawName) {
-        if ("khach".equalsIgnoreCase(username)) return "Khách Hàng";
-        if ("nhanvien".equalsIgnoreCase(username)) return "Nhân Viên";
-        if ("quanly".equalsIgnoreCase(username)) return "Quản Lý Sân";
-        if ("tuanle".equalsIgnoreCase(username)) return "Lê Minh Tuấn";
-        if ("baotran".equalsIgnoreCase(username)) return "Trần Quốc Bảo";
+        if ("khach".equalsIgnoreCase(username)) return "Nguyễn Minh Khang";
+        if ("hungnv".equalsIgnoreCase(username) || "nhanvien".equalsIgnoreCase(username)) return "Nguyễn Văn Hùng";
         if ("maitran".equalsIgnoreCase(username)) return "Trần Thị Mai";
         if ("namle".equalsIgnoreCase(username)) return "Lê Hoàng Nam";
+        if ("quanly".equalsIgnoreCase(username)) return "Quản Lý Sân";
+        if ("tuanle".equalsIgnoreCase(username)) return "Lê Tuấn Kiệt";
+        if ("baotran".equalsIgnoreCase(username)) return "Trần Quốc Bảo";
         return rawName;
     }
 

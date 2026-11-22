@@ -56,14 +56,14 @@ public class LoginActivity extends AppCompatActivity {
                             "⚠️",
                             "THIẾU THÔNG TIN",
                             "Chưa nhập đủ thông tin",
-                            "Vui lòng nhập đầy đủ Tài khoản (khach / nhanvien / quanly) và Mật khẩu để đăng nhập vào hệ thống."
+                            "Vui lòng nhập đầy đủ Tài khoản (khach / hungnv / maitran / namle / quanly) và Mật khẩu để đăng nhập."
                     );
                     return;
                 }
 
                 String user = rawUser.toLowerCase();
                 if ("khachhang@demo.vn".equals(user)) user = "khach";
-                else if ("nhanvien@demo.vn".equals(user)) user = "nhanvien";
+                else if ("nhanvien@demo.vn".equals(user) || "nhanvien".equals(user)) user = "hungnv";
                 else if ("chusan@demo.vn".equals(user)) user = "quanly";
 
                 btnLogin.setEnabled(false);
@@ -131,10 +131,12 @@ public class LoginActivity extends AppCompatActivity {
                         LoginActivity.this,
                         "🔑",
                         "TÀI KHOẢN HỆ THỐNG",
-                        "Thông tin đăng nhập SQL Server",
-                        "• Khách hàng: khach (Mật khẩu: 123456)\n"
-                                + "• Nhân viên: nhanvien (Mật khẩu: 123456)\n"
-                                + "• Quản lý sân: quanly (Mật khẩu: 123456)"
+                        "Danh sách tài khoản SQL Server (Mật khẩu: 123456)",
+                        "• Khách hàng: khach (Nguyễn Minh Khang)\n"
+                                + "• Nhân viên 1: hungnv (Nguyễn Văn Hùng - Ca Sáng)\n"
+                                + "• Nhân viên 2: maitran (Trần Thị Mai - Ca Chiều)\n"
+                                + "• Nhân viên 3: namle (Lê Hoàng Nam - Ca Tối)\n"
+                                + "• Quản lý sân: quanly (Quản Lý Sân)"
                 );
             }
         });

@@ -3,8 +3,13 @@ package com.example.androidapp;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -53,14 +58,31 @@ public class DaviesArenaActivity extends AppCompatActivity {
     private String currentUserName = "Nguyễn Minh Khang";
     private int currentTab = 0;
 
-    // Booking form state (Role Customer)
+    // Booking form & Customer tabs state (Role Customer)
     private int selectedCourtId = 1;
-    private String selectedDateStr = "11/15/2026";
+    private String selectedDateStr = "15/11/2026";
     private int selectedFromHour = 18;
     private int selectedToHour = 20;
+    private int customerBookingSubTab = 0; // 0 = Đang chơi, 1 = Sắp tới, 2 = Đã hoàn thành
+    private int customerDrinkBookingId = 2; // Mặc định Sân 3 đang chơi
+    private String customerDrinkCategory = "ALL"; // ALL, DRINK, EQUIP
+    private final java.util.Map<Integer, Integer> customerCart = new java.util.HashMap<>();
+    private final boolean[] customerDrinkNoteFlags = {false, true, false, false}; // Nhiều đá, Ướp lạnh, Giao gấp, Kiểm tra vợt
+    private String customerDrinkCustomNote = "";
+    private boolean customerDrinkPayByBill = true; // true = Cộng vào bill cuối giờ, false = VietQR ngay
+    private String customerOverlayPage = "NONE"; // NONE, WEEK_SCHEDULE, INVOICES, NOTIFICATIONS
+    private int customerSelectedWeekDayIdx = 3; // 0..6 (16 T2 .. 22 CN, mặc định 3 = 19 T5)
+    private int customerSelectedInvoiceMonthIdx = 0; // 0 = Tháng 11, 1 = Tháng 10, 2 = Tháng 9
 
-    // Staff reputation filter state
+    // Staff reputation & shift schedule state (Hỗ trợ chọn bất kỳ ngày cụ thể nào bằng lịch DatePicker + chuyển tuần)
     private int selectedStaffIndex = 0;
+    private int staffRepSubTab = 0; // 0 = Điểm uy tín, 1 = Lịch ca trực của tôi (đồng bộ với Admin)
+    private int staffShiftYear = 2026;
+    private int staffShiftMonth = 11;
+    private int staffShiftWeekMondayDay = 16; // Thứ 2 đầu tuần đang xem (Mặc định tuần 16/11 - 22/11/2026)
+    private int staffSelectedShiftDayIdx = 3; // 0..6 (T2..CN trong tuần đang chọn, mặc định 3 = Thứ 5)
+    private boolean staffFilterOnlyMyShift = false; // false = Xem đủ 3 ca (Sáng/Chiều/Tối), true = Chỉ lọc ca của tôi
+    private final java.util.Set<String> staffCheckedInShiftKeys = new java.util.HashSet<>(); // Lưu key "dd/MM/yyyy_slot"
 
     // Admin revenue date & filter state (Mặc định 15/11/2026, có đầy đủ dữ liệu từ 01/11/2026 -> 30/11/2026)
     private int adminSelectedDay = 15;
@@ -75,6 +97,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
     private int adminSelectedShiftDayIdx = 0; // 0..6 (T2..CN)
 
     // Header & Body Views
+    private FrameLayout layoutHeaderCurved;
     private TextView tvHeaderTitle, tvHeaderSub, tvHeaderGlass, btnHeaderLogout, btnHeaderTheme;
     private LinearLayout containerDynamicBody;
     private ScrollView scrollMainContent;
@@ -86,23 +109,45 @@ public class DaviesArenaActivity extends AppCompatActivity {
     private TextView navLabel0, navLabel1, navLabel2, navLabel3;
     private TextView navBadge1;
 
-    // Live 1-second timer for playing courts
+    // Live 1-second timer for playing courts (Mỗi sân có mốc thời gian Check-in độc lập)
     private final Handler timerHandler = new Handler(Looper.getMainLooper());
     private final ArrayList<TextView> activeTimerViews = new ArrayList<>();
+    private final java.util.Map<TextView, Long> activeTimerStartMap = new java.util.HashMap<>();
     private final Runnable timerRunnable = new Runnable() {
         @Override
         public void run() {
-            long elapsedSec = Math.max(0, (System.currentTimeMillis() - DataStore.startTimeSan3) / 1000L);
-            String formatted = String.format(Locale.getDefault(), "%02d:%02d:%02d",
-                    elapsedSec / 3600, (elapsedSec / 60) % 60, elapsedSec % 60);
+            long now = System.currentTimeMillis();
             for (TextView tv : activeTimerViews) {
                 if (tv != null) {
+                    Long startMs = activeTimerStartMap.get(tv);
+                    if (startMs == null || startMs <= 0L) startMs = DataStore.startTimeSan3;
+                    long elapsedSec = Math.max(0, (now - startMs) / 1000L);
+                    String formatted = String.format(Locale.getDefault(), "%02d:%02d:%02d",
+                            elapsedSec / 3600, (elapsedSec / 60) % 60, elapsedSec % 60);
                     tv.setText(formatted);
                 }
             }
             timerHandler.postDelayed(this, 1000);
         }
     };
+
+    private void registerTimerView(TextView tv, int courtId) {
+        long startMs = 0L;
+        for (LichDatSan b : DataStore.listLichDat) {
+            if (b.getMaSan() == courtId && "DANG_CHOI".equals(b.getTrangThai())) {
+                startMs = b.getStartTimeMillis();
+                break;
+            }
+        }
+        if (startMs <= 0L) {
+            startMs = (courtId == 3) ? DataStore.startTimeSan3 : System.currentTimeMillis();
+        }
+        long elapsedSec = Math.max(0, (System.currentTimeMillis() - startMs) / 1000L);
+        tv.setText(String.format(Locale.getDefault(), "%02d:%02d:%02d",
+                elapsedSec / 3600, (elapsedSec / 60) % 60, elapsedSec % 60));
+        activeTimerViews.add(tv);
+        activeTimerStartMap.put(tv, startMs);
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -117,16 +162,51 @@ public class DaviesArenaActivity extends AppCompatActivity {
 
         DataStore.initIfEmpty();
 
+        // Đồng bộ toàn bộ mốc ngày/tháng/năm mặc định theo thời gian thực của hệ thống
+        java.util.Calendar nowCal = java.util.Calendar.getInstance();
+        int realDay = nowCal.get(java.util.Calendar.DAY_OF_MONTH);
+        int realMonth = nowCal.get(java.util.Calendar.MONTH) + 1;
+        int realYear = nowCal.get(java.util.Calendar.YEAR);
+        selectedDateStr = DataStore.getRealTodayDateStr();
+        adminSelectedDay = realDay;
+        adminChartEndDay = Math.max(7, realDay);
+        adminSelectedMonth = realMonth;
+        adminSelectedYear = realYear;
+
+        int dow = nowCal.get(java.util.Calendar.DAY_OF_WEEK);
+        int mondayOffset = (dow == java.util.Calendar.SUNDAY) ? 6 : (dow - java.util.Calendar.MONDAY);
+        staffSelectedShiftDayIdx = mondayOffset;
+        adminSelectedShiftDayIdx = mondayOffset;
+        java.util.Calendar monCal = (java.util.Calendar) nowCal.clone();
+        monCal.add(java.util.Calendar.DAY_OF_MONTH, -mondayOffset);
+        staffShiftYear = monCal.get(java.util.Calendar.YEAR);
+        staffShiftMonth = monCal.get(java.util.Calendar.MONTH) + 1;
+        staffShiftWeekMondayDay = monCal.get(java.util.Calendar.DAY_OF_MONTH);
+
         Intent intent = getIntent();
         if (intent != null) {
             String roleExtra = intent.getStringExtra("USER_ROLE");
             String nameExtra = intent.getStringExtra("USER_NAME");
             if (roleExtra != null) currentRole = roleExtra;
+            currentTab = intent.getIntExtra("INITIAL_TAB", 0);
+            customerBookingSubTab = intent.getIntExtra("INITIAL_SUBTAB", 0);
+            String overlayExtra = intent.getStringExtra("INITIAL_OVERLAY");
+            if (overlayExtra != null) customerOverlayPage = overlayExtra;
             if (nameExtra != null && !nameExtra.trim().isEmpty()) {
                 if (nameExtra.contains("\uFFFD") || "Khách Hàng".equalsIgnoreCase(nameExtra.trim())) {
                     currentUserName = "Nguyễn Minh Khang";
                 } else {
                     currentUserName = nameExtra.trim();
+                }
+            }
+        }
+
+        // Nếu đăng nhập là Nhân viên (hungnv / maitran / namle), tự động chọn đúng hồ sơ nhân viên đó
+        if ("STAFF".equals(currentRole)) {
+            for (int i = 0; i < DataStore.listNhanVien.size(); i++) {
+                if (DataStore.listNhanVien.get(i).getHoTen().equalsIgnoreCase(currentUserName)) {
+                    selectedStaffIndex = i;
+                    break;
                 }
             }
         }
@@ -153,6 +233,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
 
     private void initViews() {
         scrollMainContent = findViewById(R.id.scrollMainContent);
+        layoutHeaderCurved = findViewById(R.id.layoutHeaderCurved);
         tvHeaderTitle = findViewById(R.id.tvHeaderTitle);
         tvHeaderSub = findViewById(R.id.tvHeaderSub);
         tvHeaderGlass = findViewById(R.id.tvHeaderGlass);
@@ -196,19 +277,24 @@ public class DaviesArenaActivity extends AppCompatActivity {
         btnHeaderTheme.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                UiPopupHelper.showInfo(
-                        DaviesArenaActivity.this,
-                        "🌿",
-                        "CHỦ ĐỀ GIAO DIỆN",
-                        "Giao diện Emerald Davies Arena",
-                        "Hệ thống đang sử dụng bộ nhận diện Emerald Mint (Xanh Ngọc Lục Bảo) đồng bộ cho cả 3 phân quyền: Khách hàng, Nhân viên và Chủ sân."
-                );
+                if ("STAFF".equals(currentRole)) {
+                    showStaffBellNotificationModal();
+                } else {
+                    UiPopupHelper.showInfo(
+                            DaviesArenaActivity.this,
+                            "🌿",
+                            "CHỦ ĐỀ GIAO DIỆN",
+                            "Giao diện Emerald Davies Arena",
+                            "Hệ thống đang sử dụng bộ nhận diện Emerald Mint (Xanh Ngọc Lục Bảo) đồng bộ cho cả 3 phân quyền: Khách hàng, Nhân viên và Chủ sân."
+                    );
+                }
             }
         });
 
         navSlot0.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                customerOverlayPage = "NONE";
                 currentTab = 0;
                 renderScreen();
                 scrollMainContent.smoothScrollTo(0, 0);
@@ -218,6 +304,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         navSlot1.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                customerOverlayPage = "NONE";
                 currentTab = 1;
                 renderScreen();
                 scrollMainContent.smoothScrollTo(0, 0);
@@ -227,6 +314,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         navSlot2.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                customerOverlayPage = "NONE";
                 currentTab = 2;
                 renderScreen();
                 scrollMainContent.smoothScrollTo(0, 0);
@@ -236,6 +324,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         navSlot3.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                customerOverlayPage = "NONE";
                 currentTab = 3;
                 renderScreen();
                 scrollMainContent.smoothScrollTo(0, 0);
@@ -243,19 +332,36 @@ public class DaviesArenaActivity extends AppCompatActivity {
         });
     }
 
+    private void setCurvedHeaderVisible(boolean visible) {
+        if (layoutHeaderCurved == null || containerDynamicBody == null) return;
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) containerDynamicBody.getLayoutParams();
+        if (visible) {
+            layoutHeaderCurved.setVisibility(View.VISIBLE);
+            lp.topMargin = dp(-32);
+        } else {
+            layoutHeaderCurved.setVisibility(View.GONE);
+            lp.topMargin = dp(8);
+        }
+        containerDynamicBody.setLayoutParams(lp);
+    }
+
     // ==================== RENDER CHÍNH ĐỒNG BỘ 100% THEO ROLE & TAB ====================
     private void renderScreen() {
+        setCurvedHeaderVisible(true);
         activeTimerViews.clear();
+        activeTimerStartMap.clear();
         containerDynamicBody.removeAllViews();
         updateBottomNavForRole();
 
         if ("CUSTOMER".equals(currentRole)) {
             if (currentTab == 0) renderCustomerBookTab();
             else if (currentTab == 1) renderCustomerBookingsTab();
+            else if (currentTab == 2) renderCustomerDrinkShopTab();
             else renderCustomerAccountTab();
         } else if ("STAFF".equals(currentRole)) {
             if (currentTab == 0) renderStaffCourtMapTab();
             else if (currentTab == 1) renderStaffApproveDepositTab();
+            else if (currentTab == 2) renderStaffShiftScheduleTab();
             else renderStaffReputationTab();
         } else {
             if (currentTab == 0) renderAdminRevenueTab();
@@ -269,13 +375,13 @@ public class DaviesArenaActivity extends AppCompatActivity {
         String[] icons;
         String[] labels;
         if ("CUSTOMER".equals(currentRole)) {
-            icons = new String[]{"⊞", "📅", "👤"};
-            labels = new String[]{"Đặt sân", "Lịch đặt của tôi", "Tài khoản"};
-            navSlot3.setVisibility(View.GONE);
+            icons = new String[]{"⊞", "🏸", "🥤", "👤"};
+            labels = new String[]{"Đặt sân", "Lịch của tôi", "Gọi nước", "Tài khoản"};
+            navSlot3.setVisibility(View.VISIBLE);
         } else if ("STAFF".equals(currentRole)) {
-            icons = new String[]{"⊞", "✓", "☆"};
-            labels = new String[]{"Sơ đồ sân", "Duyệt cọc", "Uy tín"};
-            navSlot3.setVisibility(View.GONE);
+            icons = new String[]{"⊞", "✓", "📅", "☆"};
+            labels = new String[]{"Sơ đồ sân", "Duyệt cọc", "Ca trực", "Uy tín"};
+            navSlot3.setVisibility(View.VISIBLE);
         } else {
             icons = new String[]{"📊", "🏆", "⚙️", "📦"};
             labels = new String[]{"Doanh thu", "Xếp hạng", "Sân & Giá", "Kho"};
@@ -302,12 +408,40 @@ public class DaviesArenaActivity extends AppCompatActivity {
             }
         }
 
-        // Badge đỏ báo số đơn chờ duyệt cọc ở Tab Duyệt cọc của Nhân viên
+        // Badge đỏ báo số đơn chờ duyệt cọc ở Tab Duyệt cọc + Chuông thông báo góc trên của Nhân viên
         int pendingCount = countPendingDeposits();
-        if ("STAFF".equals(currentRole) && pendingCount > 0 && currentTab != 1) {
-            navBadge1.setText(String.valueOf(pendingCount));
-            navBadge1.setVisibility(View.VISIBLE);
+        if ("STAFF".equals(currentRole)) {
+            int pendingDrinks = 0;
+            int paidBillsCount = 0;
+            for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+                if ("CHO_GIAO".equals(d.trangThai)) pendingDrinks++;
+            }
+            for (LichDatSan b : DataStore.listLichDat) {
+                if ("HOAN_THANH".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai())) {
+                    paidBillsCount++;
+                }
+            }
+            int totalBellAlerts = pendingCount + pendingDrinks + paidBillsCount;
+            ViewGroup.LayoutParams hLp = btnHeaderTheme.getLayoutParams();
+            hLp.width = ViewGroup.LayoutParams.WRAP_CONTENT;
+            btnHeaderTheme.setLayoutParams(hLp);
+            btnHeaderTheme.setPadding(dp(10), 0, dp(10), 0);
+            btnHeaderTheme.setText("🔔 " + totalBellAlerts);
+            btnHeaderTheme.setTextColor(Color.WHITE);
+            btnHeaderTheme.setTypeface(null, Typeface.BOLD);
+
+            if (pendingCount > 0 && currentTab != 1) {
+                navBadge1.setText(String.valueOf(pendingCount));
+                navBadge1.setVisibility(View.VISIBLE);
+            } else {
+                navBadge1.setVisibility(View.GONE);
+            }
         } else {
+            ViewGroup.LayoutParams hLp = btnHeaderTheme.getLayoutParams();
+            hLp.width = dp(40);
+            btnHeaderTheme.setLayoutParams(hLp);
+            btnHeaderTheme.setPadding(0, 0, 0, 0);
+            btnHeaderTheme.setText("🌙");
             navBadge1.setVisibility(View.GONE);
         }
     }
@@ -320,8 +454,18 @@ public class DaviesArenaActivity extends AppCompatActivity {
     private void renderCustomerBookTab() {
         tvHeaderTitle.setText("Bạn muốn chơi\nsân nào?");
         tvHeaderSub.setText("Davies Arena • Đặt sân nhanh, cọc 30% qua VietQR");
-        tvHeaderGlass.setText("🔎 Chọn sân, ngày và khung giờ bên dưới");
-        tvHeaderGlass.setVisibility(View.VISIBLE);
+        tvHeaderGlass.setVisibility(View.GONE);
+
+        // Nếu sân đang chọn không còn TRỐNG (do vừa chuyển bảo trì hoặc đã đặt), tự chọn sân TRỐNG đầu tiên
+        SanCauLong currentSel = getCourtById(selectedCourtId);
+        if (currentSel == null || !"TRONG".equals(currentSel.getTrangThai())) {
+            for (SanCauLong s : DataStore.listSan) {
+                if ("TRONG".equals(s.getTrangThai())) {
+                    selectedCourtId = s.getId();
+                    break;
+                }
+            }
+        }
 
         // 1. Thẻ trắng chứa lưới 2 cột (6 sân cầu lông)
         LinearLayout gridCard = createWhiteCard();
@@ -340,10 +484,10 @@ public class DaviesArenaActivity extends AppCompatActivity {
                         new DatePickerDialog.OnDateSetListener() {
                             @Override
                             public void onDateSet(DatePicker view, int year, int month, int dayOfMonth) {
-                                selectedDateStr = String.format(Locale.getDefault(), "%02d/%02d/%04d", month + 1, dayOfMonth, year);
+                                selectedDateStr = String.format(Locale.getDefault(), "%02d/%02d/%04d", dayOfMonth, month + 1, year);
                                 renderScreen();
                             }
-                        }, 2026, 10, 15);
+                        }, DataStore.getRealTodayYear(), DataStore.getRealTodayMonth() - 1, DataStore.getRealTodayDay());
                 dp.show();
             }
         });
@@ -428,18 +572,33 @@ public class DaviesArenaActivity extends AppCompatActivity {
         int fee = hours * selCourt.getGiaMoiGio();
         int dep = (int) (fee * 0.3);
 
-        TextView tvNoteTime = createMintNote(String.format(Locale.getDefault(),
-                "⏱ %02d:00 - %02d:00 = %d giờ  •  Đặt sân cọc trước 30%% để giữ sân",
-                selectedFromHour, selectedToHour, hours));
-        formCard.addView(tvNoteTime);
-
+        formCard.addView(createKeyValueRow("Sân đang chọn",
+                String.format(Locale.getDefault(), "%s (%02d:00 - %02d:00 • %d giờ)",
+                        selCourt.getTenSan(), selectedFromHour, selectedToHour, hours), false));
         formCard.addView(createKeyValueRow("Tiền sân tạm tính", formatMoney(fee), false));
-        formCard.addView(createKeyValueRow("Tiền cọc bắt buộc (30%)", formatMoney(dep), true));
+        formCard.addView(createKeyValueRow("Tiền cọc giữ sân (30%)", formatMoney(dep), true));
 
         AppCompatButton btnBookPay = createPrimaryPillButton("Đặt sân & Thanh toán cọc 30%");
         btnBookPay.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                SanCauLong c = getCourtById(selectedCourtId);
+                if (c == null || !"TRONG".equals(c.getTrangThai())) {
+                    UiPopupHelper.showWarning(DaviesArenaActivity.this, "Sân không khả dụng", "Vui lòng chọn một sân đang ở trạng thái TRỐNG!");
+                    return;
+                }
+                if (hasBookingConflict(selectedCourtId, selectedDateStr, selectedFromHour, selectedToHour)) {
+                    UiPopupHelper.showWarningWithIcon(
+                            DaviesArenaActivity.this,
+                            "⚠️",
+                            "TRÙNG KHUNG GIỜ ĐẶT SÂN",
+                            c.getTenSan() + " đã có lịch trong khung giờ này!",
+                            "Bạn hoặc khách hàng khác đã tạo đơn đặt " + c.getTenSan() + " trong khung giờ giao với "
+                                    + String.format(Locale.getDefault(), "%02d:00 - %02d:00", selectedFromHour, selectedToHour)
+                                    + " ngày " + selectedDateStr + ".\nVui lòng chọn khung giờ khác hoặc chọn sân trống khác."
+                    );
+                    return;
+                }
                 showCustomerVietQrModal();
             }
         });
@@ -448,8 +607,31 @@ public class DaviesArenaActivity extends AppCompatActivity {
         containerDynamicBody.addView(formCard);
     }
 
+    private boolean hasBookingConflict(int courtId, String dateStr, int fromH, int toH) {
+        String prefix = String.format(Locale.getDefault(), "%s • %02d:00 - %02d:00", dateStr, fromH, toH);
+        for (LichDatSan b : DataStore.listLichDat) {
+            if (b.getMaSan() != courtId) continue;
+            String st = b.getTrangThai();
+            if ("DA_HUY".equals(st) || "HOAN_THANH".equals(st)) continue;
+            if (b.getKhungGio() != null && (b.getKhungGio().startsWith(prefix)
+                    || (b.getKhungGio().contains(dateStr) && b.getGioMoc().equals(String.format(Locale.getDefault(), "%02d:00", fromH))))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String getShiftStaffForHour(int hour) {
+        DataStore.initIfEmpty();
+        if (DataStore.listLichPhanCa.isEmpty()) return "Nguyễn Văn Hùng";
+        DataStore.ShiftDaySchedule todayShift = DataStore.listLichPhanCa.get(6); // CN (15/11/2026)
+        if (hour < 12) return todayShift.nvCaSang;
+        if (hour < 17) return todayShift.nvCaChieu;
+        return todayShift.nvCaToi;
+    }
+
     /**
-     * Popup Quét VietQR để cọc 30% (Giống hệt Ảnh 3)
+     * Popup Quét VietQR để cọc 30%
      */
     private void showCustomerVietQrModal() {
         final SanCauLong c = getCourtById(selectedCourtId);
@@ -460,7 +642,6 @@ public class DaviesArenaActivity extends AppCompatActivity {
         LinearLayout root = createModalContainer();
         root.addView(createModalTitle("Quét VietQR để cọc"));
 
-        // Khung ảnh QR căn giữa + pill VietQR • Vietcombank
         ImageView ivQr = new ImageView(this);
         LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(dp(186), dp(186));
         qrLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -487,15 +668,14 @@ public class DaviesArenaActivity extends AppCompatActivity {
         tvBankBadge.setLayoutParams(badgeLp);
         root.addView(tvBankBadge);
 
-        // Thẻ nền xanh nhạt #F0FDF9 tóm tắt Số tiền cọc, Nội dung CK, Sân / Khung giờ
         LinearLayout infoBox = new LinearLayout(this);
         infoBox.setOrientation(LinearLayout.VERTICAL);
         infoBox.setBackgroundResource(R.drawable.bg_note_mint);
         infoBox.setPadding(dp(14), dp(12), dp(14), dp(12));
-        infoBox.addView(createKeyValueRow("Số tiền cọc", formatMoney(dep), true));
-        infoBox.addView(createKeyValueRow("Nội dung CK", "COC SAN " + c.getId() + " 0901234567", false));
+        infoBox.addView(createKeyValueRow("Số tiền cọc (30%)", formatMoney(dep), true));
+        infoBox.addView(createKeyValueRow("Nội dung CK", "COC SAN " + c.getId() + " " + DataStore.currentCustomerPhone, false));
         infoBox.addView(createKeyValueRow("Sân / Khung giờ",
-                String.format(Locale.getDefault(), "%s • %02d-%02dh", c.getTenSan(), selectedFromHour, selectedToHour), false));
+                String.format(Locale.getDefault(), "%s • %s (%02d-%02dh)", c.getTenSan(), selectedDateStr, selectedFromHour, selectedToHour), false));
         root.addView(infoBox);
 
         final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
@@ -505,16 +685,18 @@ public class DaviesArenaActivity extends AppCompatActivity {
             @Override
             public void onClick(View v) {
                 String gioMoc = String.format(Locale.getDefault(), "%02d:00", selectedFromHour);
-                String khung = String.format(Locale.getDefault(), "2026-11-15 • %02d:00 - %02d:00 (%d giờ)",
-                        selectedFromHour, selectedToHour, hours);
+                String khung = String.format(Locale.getDefault(), "%s • %02d:00 - %02d:00 (%d giờ)",
+                        selectedDateStr, selectedFromHour, selectedToHour, hours);
+                String assignedStaff = getShiftStaffForHour(selectedFromHour);
                 LichDatSan b = new LichDatSan(
                         DataStore.nextId(), c.getId(), c.getTenSan(),
-                        currentUserName, "0901234567", gioMoc, khung,
-                        fee, dep, 0, "CHO_DUYET", "Nguyễn Văn Hùng", false
+                        currentUserName, DataStore.currentCustomerPhone, gioMoc, khung,
+                        fee, dep, 0, "CHO_DUYET", assignedStaff, false
                 );
                 DataStore.listLichDat.add(0, b);
                 dlg.dismiss();
                 currentTab = 1;
+                customerBookingSubTab = 1; // Nhảy thẳng sang mục "Sắp tới" để khách thấy đơn vừa đặt
                 renderScreen();
                 UiPopupHelper.showSuccessWithIcon(
                         DaviesArenaActivity.this,
@@ -522,7 +704,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
                         "ĐẶT SÂN & GỬI CỌC 30%",
                         "Đã tạo đơn đặt sân thành công!",
                         "Đơn đặt " + c.getTenSan() + " (" + khung + ") với tiền cọc " + formatMoney(dep)
-                                + " đã được gửi.\nNhân viên trực quầy sẽ kiểm tra và xác nhận cọc ngay."
+                                + " đã chuyển sang mục [Sắp tới] và gửi tới nhân viên trực ca (" + assignedStaff + ")."
                 );
             }
         });
@@ -541,110 +723,1279 @@ public class DaviesArenaActivity extends AppCompatActivity {
     }
 
     /**
-     * Tab 1 Khách hàng: Lịch đặt của tôi (Giống hệt Ảnh 4)
+     * Tab 1 Khách hàng: Lịch của tôi -> Tách biệt rõ 3 tab con:
+     * [🔴 Đang chơi] | [🟡 Sắp tới] | [✅ Hoàn thành] (Không gộp chung lộn xộn)
      */
     private void renderCustomerBookingsTab() {
-        tvHeaderTitle.setText("Lịch đặt của tôi");
-        tvHeaderSub.setText("Theo dõi cọc và số tiền còn lại");
+        ArrayList<LichDatSan> playingList = new ArrayList<>();
+        ArrayList<LichDatSan> upcomingList = new ArrayList<>();
+        ArrayList<LichDatSan> historyList = new ArrayList<>();
+
+        for (LichDatSan b : DataStore.listLichDat) {
+            if ("DANG_CHOI".equals(b.getTrangThai())) {
+                playingList.add(b);
+            } else if ("CHO_DUYET".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai())) {
+                upcomingList.add(b);
+            } else {
+                historyList.add(b);
+            }
+        }
+
+        tvHeaderTitle.setText(customerBookingSubTab == 0 ? "Sân đang chơi"
+                : (customerBookingSubTab == 1 ? "Lịch đặt sắp tới" : "Lịch sử hoàn thành"));
+        tvHeaderSub.setText(customerBookingSubTab == 0
+                ? "Theo dõi giờ chơi, hóa đơn tạm tính & nước đã gọi"
+                : (customerBookingSubTab == 1 ? "Theo dõi trạng thái duyệt cọc 30% & nhận sân"
+                : "Xem phiếu thu chi tiết & đánh giá nhân viên"));
         tvHeaderGlass.setVisibility(View.GONE);
 
-        if (DataStore.listLichDat.isEmpty()) {
+        // Thanh chuyển đổi 3 tab con gọn gàng: [🔴 Đang chơi (X)] | [🟡 Sắp tới (X)] | [✅ Hoàn thành (X)]
+        LinearLayout subTabCard = createWhiteCard();
+        subTabCard.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout subTabRow = new LinearLayout(this);
+        subTabRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        subTabRow.addView(createQuickFilterChip(
+                "🔴 Đang chơi (" + playingList.size() + ")",
+                customerBookingSubTab == 0, true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerBookingSubTab = 0;
+                        renderScreen();
+                    }
+                }));
+        subTabRow.addView(createQuickFilterChip(
+                "🟡 Sắp tới (" + upcomingList.size() + ")",
+                customerBookingSubTab == 1, true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerBookingSubTab = 1;
+                        renderScreen();
+                    }
+                }));
+        subTabRow.addView(createQuickFilterChip(
+                "✅ Hoàn thành (" + historyList.size() + ")",
+                customerBookingSubTab == 2, false, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerBookingSubTab = 2;
+                        renderScreen();
+                    }
+                }));
+        subTabCard.addView(subTabRow);
+        containerDynamicBody.addView(subTabCard);
+
+        // ==================== SUB-TAB 0: SÂN ĐANG CHƠI (LIVE DASHBOARD) ====================
+        if (customerBookingSubTab == 0) {
+            if (playingList.isEmpty()) {
+                LinearLayout empty = createWhiteCard();
+                empty.addView(createMintNote("Hiện bạn chưa có sân nào đang mở tính giờ. Khi nhân viên Check-in mở sân, đồng hồ và bảng gọi nước trực tiếp sẽ hiển thị tại đây."));
+                AppCompatButton btnGoUpcoming = createOutlinePillButton("Xem lịch đặt sắp tới (" + upcomingList.size() + ")");
+                btnGoUpcoming.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerBookingSubTab = 1;
+                        renderScreen();
+                    }
+                });
+                empty.addView(btnGoUpcoming);
+                containerDynamicBody.addView(empty);
+                return;
+            }
+
+            for (final LichDatSan b : playingList) {
+                LinearLayout card = createWhiteCard();
+
+                // Header sân đang chơi + Đồng hồ live
+                LinearLayout topRow = new LinearLayout(this);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView tvSan = new TextView(this);
+                tvSan.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                tvSan.setText("🏸 " + b.getTenSan());
+                tvSan.setTextColor(Color.parseColor("#1F2937"));
+                tvSan.setTextSize(17f);
+                tvSan.setTypeface(null, Typeface.BOLD);
+                topRow.addView(tvSan);
+                topRow.addView(createStatusPill("🔴 Đang chơi", "DANG_CHOI"));
+                card.addView(topRow);
+
+                // Khung đồng hồ đếm giờ thực tế gọn gàng
+                LinearLayout liveBox = new LinearLayout(this);
+                liveBox.setOrientation(LinearLayout.HORIZONTAL);
+                liveBox.setGravity(Gravity.CENTER_VERTICAL);
+                liveBox.setBackgroundResource(R.drawable.bg_badge_bad);
+                liveBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+                LinearLayout.LayoutParams liveLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                liveLp.topMargin = dp(8);
+                liveLp.bottomMargin = dp(8);
+                liveBox.setLayoutParams(liveLp);
+
+                LinearLayout liveLeft = new LinearLayout(this);
+                liveLeft.setOrientation(LinearLayout.VERTICAL);
+                liveLeft.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView tvSlotInfo = new TextView(this);
+                tvSlotInfo.setText("🕒 " + b.getKhungGio());
+                tvSlotInfo.setTextColor(Color.parseColor("#991B1B"));
+                tvSlotInfo.setTextSize(12.2f);
+                tvSlotInfo.setTypeface(null, Typeface.BOLD);
+                liveLeft.addView(tvSlotInfo);
+
+                TextView tvStaffDuty = new TextView(this);
+                tvStaffDuty.setText("🧑‍💼 Trực ca: " + b.getNhanVienThu());
+                tvStaffDuty.setTextColor(Color.parseColor("#7F1D1D"));
+                tvStaffDuty.setTextSize(11.8f);
+                liveLeft.addView(tvStaffDuty);
+                liveBox.addView(liveLeft);
+
+                TextView tvLiveTimer = new TextView(this);
+                tvLiveTimer.setTextColor(Color.parseColor("#DC2626"));
+                tvLiveTimer.setTextSize(21f);
+                tvLiveTimer.setTypeface(null, Typeface.BOLD);
+                registerTimerView(tvLiveTimer, b.getMaSan());
+                liveBox.addView(tvLiveTimer);
+                card.addView(liveBox);
+
+                // Khối tạm tính tiền tại sân (đã trừ cả phần nước thanh toán qua VietQR nếu có)
+                int remain = Math.max(0, b.getTienSan() + b.getTienDichVu() - b.getTienCoc30() - b.getTienDichVuDaTraQR());
+                LinearLayout billBox = new LinearLayout(this);
+                billBox.setOrientation(LinearLayout.VERTICAL);
+                billBox.setBackgroundResource(R.drawable.bg_input_field_14);
+                billBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+                billBox.addView(createKeyValueRow("Tiền thuê sân (2 giờ)", formatMoney(b.getTienSan()), false));
+                billBox.addView(createKeyValueRow("Tiền nước & phụ kiện tại sân", formatMoney(b.getTienDichVu()), false));
+                billBox.addView(createKeyValueRow("Khấu trừ cọc 30% VietQR", "-" + formatMoney(b.getTienCoc30()), false));
+                if (b.getTienDichVuDaTraQR() > 0) {
+                    billBox.addView(createKeyValueRow("Nước đã trả qua VietQR", "-" + formatMoney(b.getTienDichVuDaTraQR()), false));
+                }
+                billBox.addView(createKeyValueRow("TẠM TÍNH TRẢ CUỐI GIỜ", formatMoney(remain), true));
+                card.addView(billBox);
+
+                // Danh sách các lượt gọi nước trong ca của sân này
+                ArrayList<DataStore.DonGoiDichVu> courtOrders = getServiceOrdersForBooking(b.getId(), b.getMaSan());
+                if (!courtOrders.isEmpty()) {
+                    card.addView(createFieldLabel("Nước & phụ kiện đã gọi (" + courtOrders.size() + " lượt)"));
+                    for (final DataStore.DonGoiDichVu ord : courtOrders) {
+                        card.addView(buildCompactServiceOrderRow(ord, b, false));
+                    }
+                }
+
+                // Nút chuyển sang Tab Gọi Nước chuyên biệt cho đúng sân này
+                AppCompatButton btnGoDrinkTab = createPrimaryPillButton("🥤 Gọi thêm nước uống / cầu lông / vợt");
+                btnGoDrinkTab.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerDrinkBookingId = b.getId();
+                        currentTab = 2; // Chuyển thẳng qua Tab 2 (Gọi nước)
+                        renderScreen();
+                        scrollMainContent.smoothScrollTo(0, 0);
+                    }
+                });
+                card.addView(btnGoDrinkTab);
+
+                containerDynamicBody.addView(card);
+            }
+            return;
+        }
+
+        // ==================== SUB-TAB 1: LỊCH SẮP TỚI (CHỜ DUYỆT CỌC & ĐÃ CỌC) ====================
+        if (customerBookingSubTab == 1) {
+            if (upcomingList.isEmpty()) {
+                LinearLayout empty = createWhiteCard();
+                empty.addView(createMintNote("Bạn chưa có lịch đặt sân nào sắp tới. Hãy chọn sân trống ở tab [Đặt sân] để giữ sân trước!"));
+                AppCompatButton btnBookNew = createPrimaryPillButton("+ Đặt sân mới ngay");
+                btnBookNew.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        currentTab = 0;
+                        renderScreen();
+                    }
+                });
+                empty.addView(btnBookNew);
+                containerDynamicBody.addView(empty);
+                return;
+            }
+
+            for (final LichDatSan b : upcomingList) {
+                LinearLayout card = createWhiteCard();
+
+                LinearLayout topRow = new LinearLayout(this);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+
+                TextView tvSan = new TextView(this);
+                tvSan.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                tvSan.setText("📅 " + b.getTenSan());
+                tvSan.setTextColor(Color.parseColor("#1F2937"));
+                tvSan.setTextSize(16.5f);
+                tvSan.setTypeface(null, Typeface.BOLD);
+                topRow.addView(tvSan);
+                topRow.addView(createStatusPill(getBookingStatusLabel(b.getTrangThai()), b.getTrangThai()));
+                card.addView(topRow);
+
+                TextView tvTime = new TextView(this);
+                tvTime.setText("🕒 " + b.getKhungGio() + "\n🧑‍💼 Trực ca: " + b.getNhanVienThu());
+                tvTime.setTextColor(Color.parseColor("#4B5563"));
+                tvTime.setTextSize(12.3f);
+                tvTime.setLineSpacing(dp(2), 1.0f);
+                tvTime.setPadding(0, dp(4), 0, dp(6));
+                card.addView(tvTime);
+
+                int remain = Math.max(0, b.getTienSan() + b.getTienDichVu() - b.getTienCoc30() - b.getTienDichVuDaTraQR());
+                LinearLayout moneyBox = new LinearLayout(this);
+                moneyBox.setOrientation(LinearLayout.VERTICAL);
+                moneyBox.setBackgroundResource(R.drawable.bg_input_field_14);
+                moneyBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+                moneyBox.addView(createKeyValueRow("Tổng tiền sân", formatMoney(b.getTienSan()), false));
+                moneyBox.addView(createKeyValueRow("Tiền cọc 30% (VietQR)", formatMoney(b.getTienCoc30()), false));
+                if (b.getTienDichVu() > 0) {
+                    moneyBox.addView(createKeyValueRow("Nước & cầu đặt trước", formatMoney(b.getTienDichVu()), false));
+                }
+                if (b.getTienDichVuDaTraQR() > 0) {
+                    moneyBox.addView(createKeyValueRow("Nước đã trả qua VietQR", "-" + formatMoney(b.getTienDichVuDaTraQR()), false));
+                }
+                if (b.getChiTietDichVu() != null && !b.getChiTietDichVu().trim().isEmpty()) {
+                    moneyBox.addView(createKeyValueRow("Món đặt trước", b.getChiTietDichVu(), false));
+                }
+                moneyBox.addView(createKeyValueRow("Còn lại trả khi Check-out", formatMoney(remain), true));
+                card.addView(moneyBox);
+
+                // Nếu đơn đang CHO_DUYET (quầy chưa xác nhận cọc) -> chỉ cho xem lại mã QR cọc hoặc Hủy yêu cầu (chưa cho gọi nước)
+                LinearLayout actionRow = new LinearLayout(this);
+                actionRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                actLp.topMargin = dp(8);
+                actionRow.setLayoutParams(actLp);
+
+                if ("CHO_DUYET".equals(b.getTrangThai())) {
+                    AppCompatButton btnViewQr = createOutlinePillButton("📲 Xem mã QR cọc");
+                    LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, dp(42), 1.15f);
+                    b1Lp.rightMargin = dp(8);
+                    btnViewQr.setLayoutParams(b1Lp);
+                    btnViewQr.setTextSize(12.5f);
+                    btnViewQr.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            showCustomerDepositQrPreviewModal(b);
+                        }
+                    });
+                    actionRow.addView(btnViewQr);
+                } else {
+                    AppCompatButton btnPreDrink = createPrimaryPillButton("🥤 Chuẩn bị nước/cầu");
+                    LinearLayout.LayoutParams b1Lp = new LinearLayout.LayoutParams(0, dp(42), 1.15f);
+                    b1Lp.rightMargin = dp(8);
+                    btnPreDrink.setLayoutParams(b1Lp);
+                    btnPreDrink.setTextSize(12.5f);
+                    btnPreDrink.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            customerDrinkBookingId = b.getId();
+                            currentTab = 2;
+                            renderScreen();
+                        }
+                    });
+                    actionRow.addView(btnPreDrink);
+                }
+
+                AppCompatButton btnCancel = createOutlinePillButton("Hủy lịch");
+                LinearLayout.LayoutParams b2Lp = new LinearLayout.LayoutParams(0, dp(42), 0.85f);
+                btnCancel.setLayoutParams(b2Lp);
+                btnCancel.setTextSize(12.5f);
+                btnCancel.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showCustomerCancelConfirmModal(b);
+                    }
+                });
+                actionRow.addView(btnCancel);
+                card.addView(actionRow);
+
+                containerDynamicBody.addView(card);
+            }
+            return;
+        }
+
+        // ==================== SUB-TAB 2: ĐÃ HOÀN THÀNH & LỊCH SỬ (TÁCH RIÊNG 100%) ====================
+        if (historyList.isEmpty()) {
             LinearLayout empty = createWhiteCard();
-            TextView tv = new TextView(this);
-            tv.setText("Chưa có lịch đặt nào.");
-            tv.setTextColor(Color.parseColor("#6B7280"));
-            empty.addView(tv);
+            empty.addView(createMintNote("Chưa có lịch sử đơn hoàn thành hoặc đã hủy."));
             containerDynamicBody.addView(empty);
             return;
         }
 
-        for (final LichDatSan b : DataStore.listLichDat) {
+        for (final LichDatSan b : historyList) {
             LinearLayout card = createWhiteCard();
 
-            // Dòng 1: Tên sân + Pill trạng thái
             LinearLayout topRow = new LinearLayout(this);
             topRow.setOrientation(LinearLayout.HORIZONTAL);
             topRow.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView tvSan = new TextView(this);
             tvSan.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            tvSan.setText(b.getTenSan());
+            tvSan.setText(("HOAN_THANH".equals(b.getTrangThai()) ? "✅ " : "⚪ ") + b.getTenSan());
             tvSan.setTextColor(Color.parseColor("#1F2937"));
             tvSan.setTextSize(16.5f);
             tvSan.setTypeface(null, Typeface.BOLD);
-
-            TextView tvPill = createStatusPill(getBookingStatusLabel(b.getTrangThai()), b.getTrangThai());
             topRow.addView(tvSan);
-            topRow.addView(tvPill);
+            topRow.addView(createStatusPill(getBookingStatusLabel(b.getTrangThai()), b.getTrangThai()));
             card.addView(topRow);
 
-            // Dòng 2: Ngày & Khung giờ
             TextView tvTime = new TextView(this);
-            tvTime.setText(b.getKhungGio());
-            tvTime.setTextColor(Color.parseColor("#6B7280"));
-            tvTime.setTextSize(13f);
-            tvTime.setPadding(0, dp(4), 0, dp(4));
+            tvTime.setText("🕒 " + b.getKhungGio() + "\n🧑‍💼 Thu ngân: " + b.getNhanVienThu());
+            tvTime.setTextColor(Color.parseColor("#4B5563"));
+            tvTime.setTextSize(12.3f);
+            tvTime.setLineSpacing(dp(2), 1.0f);
+            tvTime.setPadding(0, dp(4), 0, dp(6));
             card.addView(tvTime);
 
-            // Dòng 3 & 4: Tiền cọc 30% & Còn lại trả tại sân
-            int remain = Math.max(0, b.getTienSan() - b.getTienCoc30());
-            card.addView(createKeyValueRow("Tiền cọc 30%", formatMoney(b.getTienCoc30()), false));
-            card.addView(createKeyValueRow("Còn lại trả tại sân", formatMoney(remain), true));
+            if ("HOAN_THANH".equals(b.getTrangThai())) {
+                int totalBill = b.getTienSan() + b.getTienDichVu();
+                LinearLayout summaryBox = new LinearLayout(this);
+                summaryBox.setOrientation(LinearLayout.VERTICAL);
+                summaryBox.setBackgroundResource(R.drawable.bg_input_field_14);
+                summaryBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+                summaryBox.addView(createKeyValueRow("Tiền sân (Đã gồm cọc 30%)", formatMoney(b.getTienSan()), false));
+                summaryBox.addView(createKeyValueRow("Tiền nước & phụ kiện", formatMoney(b.getTienDichVu()), false));
+                if (b.getChiTietDichVu() != null && !b.getChiTietDichVu().trim().isEmpty()) {
+                    summaryBox.addView(createKeyValueRow("Chi tiết món", b.getChiTietDichVu(), false));
+                }
+                summaryBox.addView(createKeyValueRow("TỔNG ĐÃ THANH TOÁN", formatMoney(totalBill), true));
+                card.addView(summaryBox);
 
-            String st = b.getTrangThai();
-            if ("CHO_DUYET".equals(st) || "DA_COC".equals(st)) {
-                card.addView(createMintNote("Hủy trước ≥ 2 tiếng hoàn cọc, hủy muộn mất cọc 30%."));
-                AppCompatButton btnCancel = createOutlinePillButton("Hủy lịch");
-                btnCancel.setOnClickListener(new View.OnClickListener() {
+                LinearLayout btnRow = new LinearLayout(this);
+                btnRow.setOrientation(LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rowLp.topMargin = dp(8);
+                btnRow.setLayoutParams(rowLp);
+
+                AppCompatButton btnReceipt = createOutlinePillButton("🧾 Phiếu thu");
+                LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(0, dp(42), 0.9f);
+                r1Lp.rightMargin = dp(8);
+                btnReceipt.setLayoutParams(r1Lp);
+                btnReceipt.setTextSize(12.5f);
+                btnReceipt.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        b.setTrangThai("DA_HUY");
-                        SanCauLong s = getCourtById(b.getMaSan());
-                        if (s != null && "DA_DAT".equals(s.getTrangThai())) {
-                            s.setTrangThai("TRONG");
+                        showCustomerCompletedReceiptModal(b);
+                    }
+                });
+                btnRow.addView(btnReceipt);
+
+                if (!b.isDaDanhGia()) {
+                    AppCompatButton btnRate = createAmberPillButton("⭐ Chấm sao NV");
+                    btnRate.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1.1f));
+                    btnRate.setTextSize(12.5f);
+                    btnRate.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            showCustomerRateStaffModal(b);
                         }
-                        renderScreen();
-                        UiPopupHelper.showWarningWithIcon(
-                                DaviesArenaActivity.this,
-                                "🔄",
-                                "HỦY LỊCH & HOÀN CỌC",
-                                "Đã hủy lịch đặt sân!",
-                                "Lịch đặt " + b.getTenSan() + " (" + b.getKhungGio() + ") đã được hủy.\n"
-                                        + "Khoản tiền cọc " + formatMoney(b.getTienCoc30()) + " được hoàn trả 100% do hủy trước ≥ 2 tiếng."
-                        );
-                    }
-                });
-                card.addView(btnCancel);
-            } else if ("HOAN_THANH".equals(st) && !b.isDaDanhGia()) {
-                AppCompatButton btnRate = createAmberPillButton("⭐ Đánh giá nhân viên phục vụ");
-                btnRate.setOnClickListener(new View.OnClickListener() {
+                    });
+                    btnRow.addView(btnRate);
+                } else {
+                    AppCompatButton btnRated = createPrimaryPillButton("✓ Đã đánh giá");
+                    btnRated.setLayoutParams(new LinearLayout.LayoutParams(0, dp(42), 1.1f));
+                    btnRated.setTextSize(12.5f);
+                    btnRated.setEnabled(false);
+                    btnRated.setAlpha(0.75f);
+                    btnRow.addView(btnRated);
+                }
+                card.addView(btnRow);
+            } else {
+                card.addView(createMintNote("Đơn đặt sân này đã hủy và hoàn lại 100% tiền cọc " + formatMoney(b.getTienCoc30()) + "."));
+                AppCompatButton btnRebook = createOutlinePillButton("🔄 Đặt lại " + b.getTenSan());
+                btnRebook.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        showCustomerRateStaffModal(b);
+                        selectedCourtId = b.getMaSan();
+                        currentTab = 0;
+                        renderScreen();
                     }
                 });
-                card.addView(btnRate);
-            } else if ("HOAN_THANH".equals(st) && b.isDaDanhGia()) {
-                card.addView(createMintNote("✅ Bạn đã đánh giá hóa đơn này"));
+                card.addView(btnRebook);
             }
 
             containerDynamicBody.addView(card);
         }
     }
 
+    private void showCustomerCancelConfirmModal(final LichDatSan b) {
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Xác nhận hủy lịch đặt sân"));
+        root.addView(createMintNote("Bạn đang yêu cầu hủy lịch đặt " + b.getTenSan() + " (" + b.getKhungGio() + ").\n"
+                + "• Thời điểm hủy: Trước giờ chơi ≥ 2 tiếng\n"
+                + "• Tiền cọc được hoàn: " + formatMoney(b.getTienCoc30()) + " (100%)"));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+        AppCompatButton btnConfirm = createRedPillButton("Xác nhận hủy & Nhận hoàn cọc");
+        btnConfirm.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean wasApprovedDeposit = "DA_COC".equals(b.getTrangThai());
+                b.setTrangThai("DA_HUY");
+                SanCauLong s = getCourtById(b.getMaSan());
+                if (s != null && "DA_DAT".equals(s.getTrangThai())) {
+                    s.setTrangThai("TRONG");
+                    sqlHelper.updateCourtAsync(s.getId(), s.getGiaMoiGio(), "TRONG");
+                }
+                if (wasApprovedDeposit) {
+                    DataStore.doanhThuCocQR = Math.max(0, DataStore.doanhThuCocQR - b.getTienCoc30());
+                    ArrayList<DataStore.HoaDonChiTiet> listHd = DataStore.getTodayRevenueRecord().danhSachHoaDon;
+                    for (int i = listHd.size() - 1; i >= 0; i--) {
+                        DataStore.HoaDonChiTiet hd = listHd.get(i);
+                        if ("DA_COC".equals(hd.trangThai) && hd.tenSan.equals(b.getTenSan())) {
+                            listHd.remove(i);
+                            break;
+                        }
+                    }
+                }
+                dlg.dismiss();
+                customerBookingSubTab = 2; // Chuyển sang tab Hoàn thành/Lịch sử
+                renderScreen();
+                UiPopupHelper.showWarningWithIcon(
+                        DaviesArenaActivity.this,
+                        "🔄",
+                        "HỦY LỊCH & HOÀN CỌC",
+                        "Đã hủy lịch đặt sân!",
+                        "Lịch đặt " + b.getTenSan() + " đã chuyển sang mục [Hoàn thành/Lịch sử] và hoàn trả 100% cọc " + formatMoney(b.getTienCoc30()) + "."
+                );
+            }
+        });
+        root.addView(btnConfirm);
+
+        AppCompatButton btnBack = createOutlinePillButton("Giữ lại lịch đặt");
+        btnBack.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnBack);
+        dlg.show();
+    }
+
+    private void showCustomerDepositQrPreviewModal(final LichDatSan b) {
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Mã VietQR cọc • " + b.getTenSan()));
+
+        ImageView ivQr = new ImageView(this);
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(dp(186), dp(186));
+        qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+        qrLp.topMargin = dp(8);
+        ivQr.setLayoutParams(qrLp);
+        ivQr.setBackgroundResource(R.drawable.bg_input_field_14);
+        ivQr.setPadding(dp(8), dp(8), dp(8), dp(8));
+        ivQr.setImageResource(R.drawable.ic_vietqr_sample);
+
+        String qrUrl = "https://img.vietqr.io/image/VCB-0901234567-compact2.png?amount=" + b.getTienCoc30() + "&addInfo=COC%20SAN%20" + b.getMaSan();
+        Glide.with(this)
+                .load(qrUrl)
+                .placeholder(R.drawable.ic_vietqr_sample)
+                .error(R.drawable.ic_vietqr_sample)
+                .into(ivQr);
+        root.addView(ivQr);
+
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setBackgroundResource(R.drawable.bg_input_field_14);
+        infoBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        infoBox.addView(createKeyValueRow("Số tiền cọc (30%)", formatMoney(b.getTienCoc30()), true));
+        infoBox.addView(createKeyValueRow("Nội dung CK", "COC SAN " + b.getMaSan() + " " + b.getSoDienThoai(), false));
+        infoBox.addView(createKeyValueRow("Trạng thái", "Đang chờ nhân viên trực quầy xác nhận", false));
+        root.addView(infoBox);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+        AppCompatButton btnClose = createPrimaryPillButton("Đóng");
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnClose);
+        dlg.show();
+    }
+
+    private void showCustomerCompletedReceiptModal(final LichDatSan b) {
+        int thuQuay = Math.max(0, b.getTienSan() - b.getTienCoc30());
+        String svcText = (b.getChiTietDichVu() != null && !b.getChiTietDichVu().trim().isEmpty())
+                ? b.getChiTietDichVu() : "Không gọi dịch vụ";
+        DataStore.HoaDonChiTiet hd = new DataStore.HoaDonChiTiet(
+                DataStore.getRealTodayCodePrefix() + "0" + b.getId(),
+                DataStore.getRealTodayDateStr(),
+                b.getTenSan(),
+                b.getKhungGio(),
+                b.getTenKhach(),
+                b.getSoDienThoai(),
+                b.getNhanVienThu(),
+                "Ca Trực",
+                b.getTienCoc30(),
+                thuQuay,
+                b.getTienDichVu(),
+                svcText,
+                "HOAN_THANH"
+        );
+        showAdminInvoiceReceiptModal(hd);
+    }
+
+    private ArrayList<DataStore.DonGoiDichVu> getServiceOrdersForBooking(int bookingId, int maSan) {
+        ArrayList<DataStore.DonGoiDichVu> list = new ArrayList<>();
+        for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+            if (d.bookingId == bookingId || d.maSan == maSan) {
+                list.add(d);
+            }
+        }
+        return list;
+    }
+
+    private View buildCompactServiceOrderRow(final DataStore.DonGoiDichVu ord, final LichDatSan booking, final boolean isStaffView) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource("CHO_GIAO".equals(ord.trangThai) ? R.drawable.bg_badge_gold : R.drawable.bg_note_mint);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        box.setLayoutParams(lp);
+
+        LinearLayout rowTop = new LinearLayout(this);
+        rowTop.setOrientation(LinearLayout.HORIZONTAL);
+        rowTop.setGravity(Gravity.CENTER_VERTICAL);
+
+        String payTag = ord.daTraQR ? "📲 Đã trả QR" : "🧾 Cộng bill";
+        TextView tvCode = new TextView(this);
+        tvCode.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvCode.setText("#" + ord.maDon + " • " + formatMoney(ord.tongTien) + " (" + payTag + ")");
+        tvCode.setTextColor(Color.parseColor("#1F2937"));
+        tvCode.setTextSize(12.2f);
+        tvCode.setTypeface(null, Typeface.BOLD);
+        rowTop.addView(tvCode);
+
+        TextView tvBadge = createStatusPill(
+                "CHO_GIAO".equals(ord.trangThai) ? "⏳ Chờ quầy giao" : "✅ Đã giao tận sân",
+                "CHO_GIAO".equals(ord.trangThai) ? "CHO_DUYET" : "DA_COC");
+        rowTop.addView(tvBadge);
+        box.addView(rowTop);
+
+        TextView tvItems = new TextView(this);
+        tvItems.setText("🥤 " + ord.chiTietMon);
+        tvItems.setTextColor(Color.parseColor("#065F46"));
+        tvItems.setTextSize(12.5f);
+        tvItems.setTypeface(null, Typeface.BOLD);
+        tvItems.setPadding(0, dp(2), 0, 0);
+        box.addView(tvItems);
+
+        if ("CHO_GIAO".equals(ord.trangThai)) {
+            TextView btnAct = new TextView(this);
+            LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            actLp.topMargin = dp(6);
+            btnAct.setLayoutParams(actLp);
+            btnAct.setPadding(dp(10), dp(4), dp(10), dp(4));
+            btnAct.setTextSize(11.5f);
+            btnAct.setTypeface(null, Typeface.BOLD);
+
+            if (isStaffView) {
+                btnAct.setBackgroundResource(R.drawable.bg_pill_teal);
+                btnAct.setText("✅ Xác nhận đã mang ra sân");
+                btnAct.setTextColor(Color.WHITE);
+                btnAct.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        ord.trangThai = "DA_GIAO";
+                        renderScreen();
+                        Toast.makeText(DaviesArenaActivity.this, "Đã xác nhận giao đơn #" + ord.maDon + " ra " + ord.tenSan, Toast.LENGTH_SHORT).show();
+                    }
+                });
+            } else {
+                btnAct.setBackgroundResource(R.drawable.bg_badge_bad);
+                btnAct.setText("✕ Hủy lượt gọi nước này");
+                btnAct.setTextColor(Color.parseColor("#991B1B"));
+                btnAct.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        cancelCustomerServiceOrder(ord, booking);
+                    }
+                });
+            }
+            box.addView(btnAct);
+        }
+        return box;
+    }
+
+    private void cancelCustomerServiceOrder(DataStore.DonGoiDichVu ord, LichDatSan booking) {
+        // Hoàn lại số lượng tồn kho cho từng món trong đơn
+        for (java.util.Map.Entry<Integer, Integer> entry : ord.itemQuantities.entrySet()) {
+            for (DichVuKho dv : DataStore.listDichVu) {
+                if (dv.getId() == entry.getKey()) {
+                    dv.setSoLuongTon(dv.getSoLuongTon() + entry.getValue());
+                    sqlHelper.updateServiceAsync(dv.getId(), dv.getDonGia(), dv.getSoLuongTon());
+                }
+            }
+        }
+        DataStore.listDonDichVu.remove(ord);
+        if (booking != null) {
+            booking.setTienDichVu(Math.max(0, booking.getTienDichVu() - ord.tongTien));
+            if (ord.daTraQR) {
+                booking.setTienDichVuDaTraQR(Math.max(0, booking.getTienDichVuDaTraQR() - ord.tongTien));
+                if (DataStore.caHienTaiDichVu >= ord.tongTien) {
+                    DataStore.caHienTaiDichVu -= ord.tongTien;
+                } else {
+                    DataStore.doanhThuDichVu = Math.max(0, DataStore.doanhThuDichVu - ord.tongTien);
+                }
+            }
+            rebuildBookingServiceSummary(booking);
+        }
+        renderScreen();
+        UiPopupHelper.showWarningWithIcon(
+                this,
+                "🔄",
+                "ĐÃ HỦY ĐƠN GỌI NƯỚC",
+                "Đã hủy đơn #" + ord.maDon,
+                "Đã hủy yêu cầu gọi (" + ord.chiTietMon + ") do quầy chưa giao ra sân.\n"
+                        + (ord.daTraQR
+                        ? ("Khoản tiền " + formatMoney(ord.tongTien) + " đã chuyển khoản qua VietQR được hoàn trả 100%.")
+                        : ("Số tiền " + formatMoney(ord.tongTien) + " đã được trừ khỏi bill sân."))
+        );
+    }
+
+    private void rebuildBookingServiceSummary(LichDatSan booking) {
+        StringBuilder sb = new StringBuilder();
+        for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+            if (d.bookingId == booking.getId() || d.maSan == booking.getMaSan()) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(d.chiTietMon);
+            }
+        }
+        booking.setChiTietDichVu(sb.toString());
+    }
+
     /**
-     * Tab 2 Khách hàng: Tài khoản (Giống hệt Ảnh 5)
+     * Tab 2 Khách hàng: Màn hình Gọi Nước & Phụ Kiện Tại Sân chuyên biệt
+     * (Chọn sân nhận -> Lọc danh mục -> Chọn nhiều món vào giỏ -> Chọn ghi chú Đá/Ướp lạnh -> Gửi đơn & Theo dõi tiến trình)
+     */
+    private void renderCustomerDrinkShopTab() {
+        tvHeaderTitle.setText("Gọi nước & Phụ kiện");
+        tvHeaderSub.setText("Chọn nhiều món • Giao tận sân đang chơi");
+        tvHeaderGlass.setVisibility(View.GONE);
+
+        // 1. Tìm danh sách các sân đang chơi hoặc đã đặt cọc để giao nước
+        final ArrayList<LichDatSan> activeCourts = new ArrayList<>();
+        for (LichDatSan b : DataStore.listLichDat) {
+            if ("DANG_CHOI".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai())) {
+                activeCourts.add(b);
+            }
+        }
+
+        if (activeCourts.isEmpty()) {
+            LinearLayout empty = createWhiteCard();
+            empty.addView(createMintNote("Bạn chưa có sân nào đang mở hoặc đã đặt cọc để nhận nước tại sân. Vui lòng đặt sân trước!"));
+            containerDynamicBody.addView(empty);
+            return;
+        }
+
+        LichDatSan selectedBooking = null;
+        for (LichDatSan b : activeCourts) {
+            if (b.getId() == customerDrinkBookingId) {
+                selectedBooking = b;
+                break;
+            }
+        }
+        if (selectedBooking == null) {
+            selectedBooking = activeCourts.get(0);
+            customerDrinkBookingId = selectedBooking.getId();
+        }
+        final LichDatSan targetBooking = selectedBooking;
+        final SanCauLong targetCourt = getCourtById(targetBooking.getMaSan());
+
+        // ==================== 1. KHỐI CHỌN SÂN NHẬN ĐỒ GỌN GÀNG ====================
+        LinearLayout courtPickCard = createWhiteCard();
+        courtPickCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        courtPickCard.addView(createFieldLabel("📍 Giao tới sân của bạn"));
+
+        LinearLayout courtChipRow = new LinearLayout(this);
+        courtChipRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < activeCourts.size(); i++) {
+            final LichDatSan b = activeCourts.get(i);
+            boolean isSel = (b.getId() == targetBooking.getId());
+            String prefix = "DANG_CHOI".equals(b.getTrangThai()) ? "🔴 " : "🟡 ";
+            String lbl = prefix + b.getTenSan() + ("DANG_CHOI".equals(b.getTrangThai()) ? " (Đang chơi)" : " (Đặt trước)");
+            courtChipRow.addView(createQuickFilterChip(lbl, isSel, i + 1 < activeCourts.size(), new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    customerDrinkBookingId = b.getId();
+                    renderScreen();
+                }
+            }));
+        }
+        courtPickCard.addView(courtChipRow);
+        containerDynamicBody.addView(courtPickCard);
+
+        // ==================== 2. BỘ LỌC DANH MỤC MÓN ====================
+        LinearLayout catRow = new LinearLayout(this);
+        catRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams catLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        catLp.bottomMargin = dp(10);
+        catRow.setLayoutParams(catLp);
+
+        catRow.addView(createQuickFilterChip("Tất cả (" + DataStore.listDichVu.size() + ")",
+                "ALL".equals(customerDrinkCategory), true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerDrinkCategory = "ALL";
+                        renderScreen();
+                    }
+                }));
+        catRow.addView(createQuickFilterChip("🥤 Nước giải khát",
+                "DRINK".equals(customerDrinkCategory), true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerDrinkCategory = "DRINK";
+                        renderScreen();
+                    }
+                }));
+        catRow.addView(createQuickFilterChip("🏸 Cầu & Vợt",
+                "EQUIP".equals(customerDrinkCategory), false, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        customerDrinkCategory = "EQUIP";
+                        renderScreen();
+                    }
+                }));
+        containerDynamicBody.addView(catRow);
+
+        // ==================== 3. DANH SÁCH MÓN GỌN GÀNG (CHỌN NHIỀU MÓN CÙNG LÚC) ====================
+        LinearLayout menuCard = createWhiteCard();
+        menuCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        for (final DichVuKho item : DataStore.listDichVu) {
+            String lower = item.getTenMon().toLowerCase();
+            boolean isEquip = lower.contains("cầu") || lower.contains("vợt");
+            if ("DRINK".equals(customerDrinkCategory) && isEquip) continue;
+            if ("EQUIP".equals(customerDrinkCategory) && !isEquip) continue;
+
+            final int currentQty = customerCart.containsKey(item.getId()) ? customerCart.get(item.getId()) : 0;
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(4), dp(8), dp(4), dp(8));
+            if (currentQty > 0) {
+                row.setBackgroundResource(R.drawable.bg_note_mint);
+            }
+
+            CardView cvImg = new CardView(this);
+            LinearLayout.LayoutParams imgLp = new LinearLayout.LayoutParams(dp(46), dp(46));
+            imgLp.rightMargin = dp(10);
+            cvImg.setLayoutParams(imgLp);
+            cvImg.setRadius(dp(10));
+            cvImg.setCardElevation(0f);
+
+            ImageView iv = new ImageView(this);
+            iv.setLayoutParams(new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setImageResource(getServiceDrawableRes(item.getTenMon()));
+            cvImg.addView(iv);
+            row.addView(cvImg);
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView tvName = new TextView(this);
+            tvName.setText(item.getTenMon());
+            tvName.setTextColor(Color.parseColor("#1F2937"));
+            tvName.setTextSize(14f);
+            tvName.setTypeface(null, Typeface.BOLD);
+            info.addView(tvName);
+
+            TextView tvPriceStock = new TextView(this);
+            tvPriceStock.setText(formatMoney(item.getDonGia()) + "/" + item.getDonVi() + "  •  Còn " + item.getSoLuongTon());
+            tvPriceStock.setTextColor(Color.parseColor("#6B7280"));
+            tvPriceStock.setTextSize(12f);
+            info.addView(tvPriceStock);
+            row.addView(info);
+
+            // Cụm nút [-] [Số lượng] [+] chọn vào giỏ không gây nhảy popup
+            TextView btnMinus = new TextView(this);
+            btnMinus.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+            btnMinus.setBackgroundResource(R.drawable.bg_input_field_14);
+            btnMinus.setGravity(Gravity.CENTER);
+            btnMinus.setText("−");
+            btnMinus.setTextColor(Color.parseColor("#1F2937"));
+            btnMinus.setTextSize(16f);
+            btnMinus.setTypeface(null, Typeface.BOLD);
+            btnMinus.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (currentQty > 0) {
+                        if (currentQty == 1) customerCart.remove(item.getId());
+                        else customerCart.put(item.getId(), currentQty - 1);
+                        renderScreen();
+                    }
+                }
+            });
+
+            TextView tvQty = new TextView(this);
+            tvQty.setLayoutParams(new LinearLayout.LayoutParams(dp(32), ViewGroup.LayoutParams.WRAP_CONTENT));
+            tvQty.setGravity(Gravity.CENTER);
+            tvQty.setText(String.valueOf(currentQty));
+            tvQty.setTextColor(currentQty > 0 ? Color.parseColor("#065F46") : Color.parseColor("#6B7280"));
+            tvQty.setTextSize(14.5f);
+            tvQty.setTypeface(null, Typeface.BOLD);
+
+            TextView btnPlus = new TextView(this);
+            btnPlus.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
+            btnPlus.setBackgroundResource(R.drawable.bg_pill_teal);
+            btnPlus.setGravity(Gravity.CENTER);
+            btnPlus.setText("+");
+            btnPlus.setTextColor(Color.WHITE);
+            btnPlus.setTextSize(16f);
+            btnPlus.setTypeface(null, Typeface.BOLD);
+            btnPlus.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (currentQty < item.getSoLuongTon()) {
+                        customerCart.put(item.getId(), currentQty + 1);
+                        renderScreen();
+                    } else {
+                        Toast.makeText(DaviesArenaActivity.this, "Đã đạt tối đa tồn kho hiện có!", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+
+            row.addView(btnMinus);
+            row.addView(tvQty);
+            row.addView(btnPlus);
+            menuCard.addView(row);
+        }
+        containerDynamicBody.addView(menuCard);
+
+        // ==================== 4. GIỎ HÀNG, TUỲ CHỌN ĐÁ/ƯỚP LẠNH & GỬI YÊU CẦU GIAO ====================
+        int totalCartItems = 0;
+        int totalCartMoney = 0;
+        final StringBuilder cartSummaryBuilder = new StringBuilder();
+        for (DichVuKho item : DataStore.listDichVu) {
+            int q = customerCart.containsKey(item.getId()) ? customerCart.get(item.getId()) : 0;
+            if (q > 0) {
+                totalCartItems += q;
+                totalCartMoney += q * item.getDonGia();
+                if (cartSummaryBuilder.length() > 0) cartSummaryBuilder.append(", ");
+                cartSummaryBuilder.append(q).append("× ").append(item.getTenMon());
+            }
+        }
+
+        LinearLayout cartCard = createWhiteCard();
+        LinearLayout cartHeader = new LinearLayout(this);
+        cartHeader.setOrientation(LinearLayout.HORIZONTAL);
+        cartHeader.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvCartTitle = new TextView(this);
+        tvCartTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvCartTitle.setText("🛒 Đơn gọi ra " + targetBooking.getTenSan());
+        tvCartTitle.setTextColor(Color.parseColor("#065F46"));
+        tvCartTitle.setTextSize(15.5f);
+        tvCartTitle.setTypeface(null, Typeface.BOLD);
+        cartHeader.addView(tvCartTitle);
+
+        if (totalCartItems > 0) {
+            TextView btnClearCart = new TextView(this);
+            btnClearCart.setText("Xoá chọn");
+            btnClearCart.setTextColor(Color.parseColor("#DC2626"));
+            btnClearCart.setTextSize(12f);
+            btnClearCart.setTypeface(null, Typeface.BOLD);
+            btnClearCart.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    customerCart.clear();
+                    renderScreen();
+                }
+            });
+            cartHeader.addView(btnClearCart);
+        }
+        cartCard.addView(cartHeader);
+
+        // Hình thức thanh toán
+        cartCard.addView(createFieldLabel("Hình thức thanh toán"));
+        LinearLayout payRow = new LinearLayout(this);
+        payRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams payRowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        payRowLp.bottomMargin = dp(6);
+        payRow.setLayoutParams(payRowLp);
+
+        payRow.addView(createQuickFilterChip("🧾 Cộng vào bill sân", customerDrinkPayByBill, true, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                customerDrinkPayByBill = true;
+                renderScreen();
+            }
+        }));
+        payRow.addView(createQuickFilterChip("📲 VietQR trả ngay", !customerDrinkPayByBill, false, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                customerDrinkPayByBill = false;
+                renderScreen();
+            }
+        }));
+        cartCard.addView(payRow);
+
+        if (totalCartItems > 0) {
+            cartCard.addView(createKeyValueRow("Món đã chọn", cartSummaryBuilder.toString(), false));
+        }
+        cartCard.addView(createKeyValueRow("Tổng số lượng", totalCartItems + " món", false));
+        cartCard.addView(createKeyValueRow("Tổng tiền đợt gọi này", formatMoney(totalCartMoney), true));
+
+        final int finalTotalItems = totalCartItems;
+        final int finalTotalMoney = totalCartMoney;
+        final String finalSummary = cartSummaryBuilder.toString();
+
+        String submitBtnLabel;
+        if (totalCartItems <= 0) {
+            submitBtnLabel = "Chọn món phía trên để gọi ra sân";
+        } else if (customerDrinkPayByBill) {
+            submitBtnLabel = "🚀 Gửi yêu cầu giao ra " + targetBooking.getTenSan() + " (" + formatMoney(totalCartMoney) + ")";
+        } else {
+            submitBtnLabel = "📲 Mở mã VietQR thanh toán & Gọi món (" + formatMoney(totalCartMoney) + ")";
+        }
+
+        AppCompatButton btnSubmitOrder = createPrimaryPillButton(submitBtnLabel);
+        if (totalCartItems == 0) {
+            btnSubmitOrder.setAlpha(0.55f);
+        }
+        btnSubmitOrder.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (finalTotalItems <= 0) {
+                    Toast.makeText(DaviesArenaActivity.this, "Vui lòng bấm [+] chọn ít nhất 1 món!", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (customerDrinkPayByBill) {
+                    submitCustomerDrinkOrder(targetCourt, targetBooking, finalSummary, finalTotalMoney, false);
+                } else {
+                    showCustomerDrinkVietQrModal(targetCourt, targetBooking, finalSummary, finalTotalMoney);
+                }
+            }
+        });
+        cartCard.addView(btnSubmitOrder);
+        containerDynamicBody.addView(cartCard);
+
+        // ==================== 5. TIẾN TRÌNH ĐƠN GỌI NƯỚC CỦA SÂN ĐANG CHỌN ====================
+        ArrayList<DataStore.DonGoiDichVu> courtOrders = getServiceOrdersForBooking(targetBooking.getId(), targetBooking.getMaSan());
+        if (!courtOrders.isEmpty()) {
+            containerDynamicBody.addView(createSectionHeading(
+                    "Lịch sử gọi nước tại " + targetBooking.getTenSan() + " (" + courtOrders.size() + " lượt)"));
+            LinearLayout ordWrap = createWhiteCard();
+            ordWrap.addView(createKeyValueRow("Tổng tiền nước & phụ kiện",
+                    formatMoney(targetBooking.getTienDichVu()), true));
+            for (DataStore.DonGoiDichVu ord : courtOrders) {
+                ordWrap.addView(buildCompactServiceOrderRow(ord, targetBooking, false));
+            }
+            containerDynamicBody.addView(ordWrap);
+        }
+    }
+
+    /**
+     * Modal Quét mã VietQR khi khách hàng chọn hình thức [📲 VietQR trả ngay] ở Tab Gọi Nước
+     */
+    private void showCustomerDrinkVietQrModal(final SanCauLong court, final LichDatSan booking,
+                                              final String summaryText, final int totalMoney) {
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Quét VietQR thanh toán nước"));
+
+        ImageView ivQr = new ImageView(this);
+        LinearLayout.LayoutParams qrLp = new LinearLayout.LayoutParams(dp(186), dp(186));
+        qrLp.gravity = Gravity.CENTER_HORIZONTAL;
+        qrLp.topMargin = dp(8);
+        ivQr.setLayoutParams(qrLp);
+        ivQr.setBackgroundResource(R.drawable.bg_input_field_14);
+        ivQr.setPadding(dp(8), dp(8), dp(8), dp(8));
+        ivQr.setImageResource(R.drawable.ic_vietqr_sample);
+
+        String qrUrl = "https://img.vietqr.io/image/VCB-0901234567-compact2.png?amount=" + totalMoney
+                + "&addInfo=NUOC%20SAN%20" + booking.getMaSan();
+        Glide.with(this)
+                .load(qrUrl)
+                .placeholder(R.drawable.ic_vietqr_sample)
+                .error(R.drawable.ic_vietqr_sample)
+                .into(ivQr);
+        root.addView(ivQr);
+
+        TextView tvBankBadge = createStatusPill("VietQR • Vietcombank", "DA_COC");
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        badgeLp.gravity = Gravity.CENTER_HORIZONTAL;
+        badgeLp.topMargin = dp(8);
+        badgeLp.bottomMargin = dp(10);
+        tvBankBadge.setLayoutParams(badgeLp);
+        root.addView(tvBankBadge);
+
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setBackgroundResource(R.drawable.bg_input_field_14);
+        infoBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        infoBox.addView(createKeyValueRow("Số tiền thanh toán", formatMoney(totalMoney), true));
+        infoBox.addView(createKeyValueRow("Nội dung CK", "NUOC SAN " + booking.getMaSan() + " " + DataStore.currentCustomerPhone, false));
+        infoBox.addView(createKeyValueRow("Giao tới", booking.getTenSan(), false));
+        infoBox.addView(createKeyValueRow("Chi tiết món", summaryText, false));
+        root.addView(infoBox);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        AppCompatButton btnPaid = createPrimaryPillButton("Tôi đã chuyển khoản thanh toán");
+        btnPaid.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                submitCustomerDrinkOrder(court, booking, summaryText, totalMoney, true);
+            }
+        });
+        root.addView(btnPaid);
+
+        AppCompatButton btnCancel = createOutlinePillButton("Quay lại giỏ hàng");
+        btnCancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnCancel);
+        dlg.show();
+    }
+
+    private void submitCustomerDrinkOrder(SanCauLong court, LichDatSan booking, String summaryText, int totalMoney, boolean paidByQr) {
+        String payMethod = paidByQr ? "Đã thanh toán qua VietQR" : "Cộng vào bill cuối giờ";
+
+        DataStore.DonGoiDichVu newOrder = new DataStore.DonGoiDichVu(
+                DataStore.nextServiceOrderCode(),
+                booking.getId(),
+                booking.getMaSan(),
+                booking.getTenSan(),
+                "Vừa xong",
+                summaryText,
+                "",
+                totalMoney,
+                "CHO_GIAO",
+                paidByQr
+        );
+
+        // Trừ tồn kho thực tế và đồng bộ SQL Server
+        for (DichVuKho item : DataStore.listDichVu) {
+            int q = customerCart.containsKey(item.getId()) ? customerCart.get(item.getId()) : 0;
+            if (q > 0) {
+                item.setSoLuongTon(Math.max(0, item.getSoLuongTon() - q));
+                sqlHelper.updateServiceAsync(item.getId(), item.getDonGia(), item.getSoLuongTon());
+                newOrder.itemQuantities.put(item.getId(), q);
+            }
+        }
+
+        DataStore.listDonDichVu.add(0, newOrder);
+        booking.setTienDichVu(booking.getTienDichVu() + totalMoney);
+        if (paidByQr) {
+            booking.setTienDichVuDaTraQR(booking.getTienDichVuDaTraQR() + totalMoney);
+            DataStore.caHienTaiDichVu += totalMoney;
+        }
+        rebuildBookingServiceSummary(booking);
+        customerCart.clear();
+        renderScreen();
+
+        UiPopupHelper.showSuccessWithIcon(
+                this,
+                "🚀",
+                "ĐÃ GỬI ĐƠN TỚI QUẦY TRỰC",
+                "Đơn #" + newOrder.maDon + " đang chờ giao ra " + booking.getTenSan() + "!",
+                "• Món đã đặt: " + summaryText
+                        + "\n• Thanh toán: " + payMethod
+                        + "\n• Trị giá đơn: " + formatMoney(totalMoney)
+                        + (paidByQr ? " (Đã khấu trừ, không thu lại lúc trả sân)." : " (Cộng vào bill thanh toán cuối giờ).")
+        );
+    }
+
+    /**
+     * Tab 3 Khách hàng: Tài khoản (Tách riêng 4 ô thống kê: Đang chơi | Sắp tới | Đã hoàn thành | Tổng chi tiêu)
      */
     private void renderCustomerAccountTab() {
         tvHeaderTitle.setText("Tài khoản");
-        tvHeaderSub.setText("Xin chào, Khách hàng");
+        tvHeaderSub.setText("Hồ sơ thành viên & Thống kê đặt sân");
         tvHeaderGlass.setVisibility(View.GONE);
 
-        LinearLayout card = createWhiteCard();
-        card.addView(createKeyValueRow("Họ tên", "Nguyễn Minh Khang", false));
-        card.addView(createKeyValueRow("Số điện thoại", "0901234567", false));
-        card.addView(createKeyValueRow("Tổng đơn đã đặt", String.valueOf(DataStore.listLichDat.size()), false));
-        containerDynamicBody.addView(card);
+        int countPlaying = 0, countUpcoming = 0, countCompleted = 0;
+        int spentCourt = 0, spentDrink = 0;
+        for (LichDatSan b : DataStore.listLichDat) {
+            if ("DANG_CHOI".equals(b.getTrangThai())) {
+                countPlaying++;
+                spentCourt += b.getTienCoc30();
+                spentDrink += b.getTienDichVu();
+            } else if ("CHO_DUYET".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai())) {
+                countUpcoming++;
+                spentCourt += b.getTienCoc30();
+                spentDrink += b.getTienDichVu();
+            } else if ("HOAN_THANH".equals(b.getTrangThai())) {
+                countCompleted++;
+                spentCourt += b.getTienSan();
+                spentDrink += b.getTienDichVu();
+            }
+        }
+        final int totalSpent = spentCourt + spentDrink;
+        final int finalSpentCourt = spentCourt;
+        final int finalSpentDrink = spentDrink;
+
+        // 1. Thẻ Hồ sơ cá nhân + Nút chỉnh sửa thông tin (Căn dòng thẳng hàng, không tràn chữ)
+        LinearLayout profileCard = createWhiteCard();
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        topRow.setPadding(0, 0, 0, dp(8));
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvTitle.setText("👤 Hồ sơ cá nhân");
+        tvTitle.setTextColor(Color.parseColor("#065F46"));
+        tvTitle.setTextSize(16.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        topRow.addView(tvTitle);
+        topRow.addView(createStatusPill("Hạng Vàng • VIP", "DA_COC"));
+        profileCard.addView(topRow);
+
+        profileCard.addView(createKeyValueRow("Họ và tên", currentUserName, false));
+        profileCard.addView(createKeyValueRow("Số điện thoại", DataStore.currentCustomerPhone, false));
+        profileCard.addView(createKeyValueRow("Vai trò tài khoản", "Khách hàng thành viên", false));
+
+        AppCompatButton btnEditProfile = createOutlinePillButton("✏️ Chỉnh sửa thông tin cá nhân");
+        btnEditProfile.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCustomerEditProfileModal();
+            }
+        });
+        profileCard.addView(btnEditProfile);
+        containerDynamicBody.addView(profileCard);
+
+        // 2. Lưới 2x2: Tách riêng 4 ô thống kê (Chạm vào từng ô chuyển thẳng tới danh sách đó)
+        containerDynamicBody.addView(createSectionHeading("Thống kê hoạt động (Chạm để xem chi tiết)"));
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(10);
+        row1.setLayoutParams(rowLp);
+
+        LinearLayout kpiPlaying = createKpiMiniCard("🔴 Sân đang chơi", countPlaying + " sân", true);
+        kpiPlaying.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                currentTab = 1;
+                customerBookingSubTab = 0;
+                renderScreen();
+            }
+        });
+        row1.addView(kpiPlaying);
+
+        LinearLayout kpiUpcoming = createKpiMiniCard("🟡 Lịch sắp tới", countUpcoming + " lịch", false);
+        kpiUpcoming.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                currentTab = 1;
+                customerBookingSubTab = 1;
+                renderScreen();
+            }
+        });
+        row1.addView(kpiUpcoming);
+        containerDynamicBody.addView(row1);
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        row2.setLayoutParams(rowLp);
+
+        LinearLayout kpiCompleted = createKpiMiniCard("✅ Đã hoàn thành", countCompleted + " đơn", true);
+        kpiCompleted.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                currentTab = 1;
+                customerBookingSubTab = 2;
+                renderScreen();
+            }
+        });
+        row2.addView(kpiCompleted);
+
+        LinearLayout kpiSpent = createKpiMiniCard("💰 Tổng chi tiêu", formatMoney(totalSpent), false);
+        kpiSpent.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                UiPopupHelper.showInfo(
+                        DaviesArenaActivity.this,
+                        "💰",
+                        "CHI TIẾT CHI TIÊU",
+                        "Tổng chi tiêu: " + formatMoney(totalSpent),
+                        "• Tiền thuê sân & đặt cọc: " + formatMoney(finalSpentCourt)
+                                + "\n• Tiền gọi nước & phụ kiện tại sân: " + formatMoney(finalSpentDrink)
+                );
+            }
+        });
+        row2.addView(kpiSpent);
+        containerDynamicBody.addView(row2);
+
+        // 3. Lịch sử đánh giá nhân viên của khách hàng
+        containerDynamicBody.addView(createSectionHeading("Đánh giá nhân viên bạn đã gửi"));
+        int myRevCount = 0;
+        for (DataStore.ReviewItem r : DataStore.listReview) {
+            if (myRevCount < 3) {
+                containerDynamicBody.addView(buildReviewCardView(r, true));
+                myRevCount++;
+            }
+        }
+    }
+
+    private void showCustomerEditProfileModal() {
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Chỉnh sửa thông tin cá nhân"));
+
+        root.addView(createFieldLabel("Họ và tên"));
+        final EditText edtName = new EditText(this);
+        edtName.setBackgroundResource(R.drawable.bg_input_field_14);
+        edtName.setPadding(dp(12), dp(10), dp(12), dp(10));
+        edtName.setText(currentUserName);
+        edtName.setTextColor(Color.parseColor("#1F2937"));
+        edtName.setTextSize(14f);
+        root.addView(edtName);
+
+        root.addView(createFieldLabel("Số điện thoại liên hệ"));
+        final EditText edtPhone = createEditableNumberBox(DataStore.currentCustomerPhone);
+        root.addView(edtPhone);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+        AppCompatButton btnSave = createPrimaryPillButton("💾 Lưu thông tin");
+        btnSave.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String n = edtName.getText().toString().trim();
+                String p = edtPhone.getText().toString().trim();
+                if (!n.isEmpty()) currentUserName = n;
+                if (!p.isEmpty()) DataStore.currentCustomerPhone = p;
+                dlg.dismiss();
+                renderScreen();
+                Toast.makeText(DaviesArenaActivity.this, "Đã cập nhật hồ sơ thành viên!", Toast.LENGTH_SHORT).show();
+            }
+        });
+        root.addView(btnSave);
+
+        AppCompatButton btnClose = createOutlinePillButton("Đóng");
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnClose);
+        dlg.show();
     }
 
     // ==================== ROLE 2: NHÂN VIÊN TRỰC QUẦY ====================
@@ -676,8 +2027,216 @@ public class DaviesArenaActivity extends AppCompatActivity {
         statCard.addView(statRow);
         containerDynamicBody.addView(statCard);
 
-        // Lưới 2 cột các sân trực quan
+        // Thanh Chuông Thông Báo Quầy Trực (Bấm vào mở Popup Chuông Thông Báo: Khách đặt cọc cần duyệt | Khách đã thanh toán sân | Khách gọi nước)
+        int pendingDepCount = countPendingDeposits();
+        int pendingDrinkCount = 0;
+        for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+            if ("CHO_GIAO".equals(d.trangThai)) pendingDrinkCount++;
+        }
+        LinearLayout bellBarCard = createWhiteCard();
+        bellBarCard.setPadding(dp(14), dp(11), dp(14), dp(11));
+        LinearLayout bellRow = new LinearLayout(this);
+        bellRow.setOrientation(LinearLayout.HORIZONTAL);
+        bellRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvBellTitle = new TextView(this);
+        tvBellTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String bellSummary = (pendingDepCount > 0 ? (pendingDepCount + " cọc chờ duyệt") : "0 cọc chờ")
+                + " • " + (pendingDrinkCount > 0 ? (pendingDrinkCount + " đơn nước") : "Đã thanh toán sân");
+        tvBellTitle.setText("🔔 Thông báo quầy (" + bellSummary + ")");
+        tvBellTitle.setTextColor(Color.parseColor("#065F46"));
+        tvBellTitle.setTextSize(13.5f);
+        tvBellTitle.setTypeface(null, Typeface.BOLD);
+        bellRow.addView(tvBellTitle);
+
+        TextView tvOpenBell = createStatusPill(
+                (pendingDepCount + pendingDrinkCount) > 0 ? "Xem & Duyệt ngay" : "Xem lịch sử",
+                (pendingDepCount + pendingDrinkCount) > 0 ? "CHO_DUYET" : "DA_COC");
+        bellRow.addView(tvOpenBell);
+        bellBarCard.addView(bellRow);
+        bellBarCard.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStaffBellNotificationModal();
+            }
+        });
+        containerDynamicBody.addView(bellBarCard);
+
+        // Lưới 2 cột 6 sân trực quan (Chiều cao đồng đều, bấm vào sân nào xem được toàn bộ thông tin nước & thanh toán của sân đó)
         containerDynamicBody.addView(buildCourtGridView(false));
+    }
+
+    /**
+     * Popup Chuông Thông Báo cho Nhân viên:
+     * 1. Khách hàng vừa đặt cọc 30% cần duyệt ngay trong popup
+     * 2. Khách hàng gọi nước từ App cần giao ra sân hoặc đã thanh toán QR
+     * 3. Khách hàng đã thanh toán sân (Đã cọc 30% / Đã tất toán 100% khi trả sân)
+     */
+    private void showStaffBellNotificationModal() {
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("🔔 Thông báo quầy trực"));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        // 1. Mục: Khách đặt cọc cần duyệt
+        ArrayList<LichDatSan> pendingDeposits = new ArrayList<>();
+        for (LichDatSan b : DataStore.listLichDat) {
+            if ("CHO_DUYET".equals(b.getTrangThai())) {
+                pendingDeposits.add(b);
+            }
+        }
+        root.addView(createFieldLabel("🟡 Khách đặt cọc VietQR cần duyệt (" + pendingDeposits.size() + ")"));
+        if (pendingDeposits.isEmpty()) {
+            root.addView(createInputBox("Không có đơn đặt cọc nào đang chờ duyệt."));
+        } else {
+            for (final LichDatSan b : pendingDeposits) {
+                LinearLayout depBox = new LinearLayout(this);
+                depBox.setOrientation(LinearLayout.VERTICAL);
+                depBox.setBackgroundResource(R.drawable.bg_badge_gold);
+                depBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                lp.bottomMargin = dp(8);
+                depBox.setLayoutParams(lp);
+
+                TextView tvHead = new TextView(this);
+                tvHead.setText("🏸 " + b.getTenSan() + " • Khách: " + b.getTenKhach() + " (" + b.getSoDienThoai() + ")");
+                tvHead.setTextColor(Color.parseColor("#92400E"));
+                tvHead.setTextSize(13.5f);
+                tvHead.setTypeface(null, Typeface.BOLD);
+                depBox.addView(tvHead);
+
+                TextView tvSub = new TextView(this);
+                tvSub.setText("Khung giờ: " + b.getKhungGio() + "\nĐã chuyển khoản cọc 30%: " + formatMoney(b.getTienCoc30()));
+                tvSub.setTextColor(Color.parseColor("#1F2937"));
+                tvSub.setTextSize(12.5f);
+                tvSub.setPadding(0, dp(3), 0, dp(6));
+                depBox.addView(tvSub);
+
+                LinearLayout btnRow = new LinearLayout(this);
+                btnRow.setOrientation(LinearLayout.HORIZONTAL);
+
+                TextView btnApproveNow = createQuickFilterChip("✓ Duyệt cọc ngay", true, true, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        b.setTrangThai("DA_COC");
+                        SanCauLong court = getCourtById(b.getMaSan());
+                        if (court != null) {
+                            court.setTrangThai("DA_DAT");
+                            sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DA_DAT");
+                        }
+                        DataStore.caHienTaiCocQR += b.getTienCoc30();
+                        DataStore.listHoaDonCaHienTai.add(0, new DataStore.HoaDonChiTiet(
+                                "HD-CA-0" + (DataStore.listHoaDonCaHienTai.size() + 1),
+                                DataStore.getRealTodayDateStr(), b.getTenSan(), b.getKhungGio(),
+                                b.getTenKhach(), b.getSoDienThoai(), currentUserName, "Ca Hiện Tại",
+                                b.getTienCoc30(), 0, 0, "Đã cọc 30% qua VietQR", "DA_COC"
+                        ));
+                        dlg.dismiss();
+                        renderScreen();
+                        UiPopupHelper.showSuccessWithIcon(
+                                DaviesArenaActivity.this,
+                                "✅",
+                                "DUYỆT CỌC VIETQR",
+                                "Đã duyệt cọc " + b.getTenSan() + " thành công!",
+                                "Khoản cọc " + formatMoney(b.getTienCoc30()) + " đã cộng vào Doanh thu ca hiện tại của bạn.\n"
+                                        + "Khi kết thúc ca trực, hãy bấm [Kết ca & Bàn giao] để chuyển sang báo cáo Quản lý."
+                        );
+                    }
+                });
+                btnRow.addView(btnApproveNow);
+
+                TextView btnGoTab = createQuickFilterChip("Mở tab Duyệt cọc", false, false, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlg.dismiss();
+                        currentTab = 1;
+                        renderScreen();
+                    }
+                });
+                btnRow.addView(btnGoTab);
+                depBox.addView(btnRow);
+                root.addView(depBox);
+            }
+        }
+
+        // 2. Mục: Khách gọi nước từ App
+        ArrayList<DataStore.DonGoiDichVu> pendingDrinks = new ArrayList<>();
+        for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+            if ("CHO_GIAO".equals(d.trangThai)) {
+                pendingDrinks.add(d);
+            }
+        }
+        if (!pendingDrinks.isEmpty()) {
+            root.addView(createFieldLabel("🥤 Khách gọi nước chờ giao ra sân (" + pendingDrinks.size() + ")"));
+            for (final DataStore.DonGoiDichVu ord : pendingDrinks) {
+                root.addView(buildCompactServiceOrderRow(ord, null, true));
+            }
+        }
+
+        // 3. Mục: Thông báo khách hàng đã thanh toán sân & nước
+        root.addView(createFieldLabel("✅ Khách hàng đã thanh toán sân & đặt cọc"));
+        for (final LichDatSan b : DataStore.listLichDat) {
+            if ("HOAN_THANH".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai()) || "DANG_CHOI".equals(b.getTrangThai())) {
+                LinearLayout payRow = new LinearLayout(this);
+                payRow.setOrientation(LinearLayout.VERTICAL);
+                payRow.setBackgroundResource(R.drawable.bg_note_mint);
+                payRow.setPadding(dp(12), dp(8), dp(12), dp(8));
+                LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                pLp.bottomMargin = dp(6);
+                payRow.setLayoutParams(pLp);
+
+                String statusTitle;
+                if ("HOAN_THANH".equals(b.getTrangThai())) {
+                    int totalBill = b.getTienSan() + b.getTienDichVu();
+                    statusTitle = "💰 " + b.getTenSan() + " • Đã thanh toán đủ 100% (" + formatMoney(totalBill) + ")";
+                } else if ("DANG_CHOI".equals(b.getTrangThai())) {
+                    statusTitle = "🔴 " + b.getTenSan() + " • Đã trả cọc " + formatMoney(b.getTienCoc30())
+                            + (b.getTienDichVu() > 0 ? (" • Nước: " + formatMoney(b.getTienDichVu())) : " • Chưa gọi nước");
+                } else {
+                    statusTitle = "📲 " + b.getTenSan() + " • Đã thanh toán cọc QR (" + formatMoney(b.getTienCoc30()) + ")";
+                }
+
+                TextView tvP1 = new TextView(this);
+                tvP1.setText(statusTitle);
+                tvP1.setTextColor(Color.parseColor("#065F46"));
+                tvP1.setTextSize(13f);
+                tvP1.setTypeface(null, Typeface.BOLD);
+                payRow.addView(tvP1);
+
+                String drinkInfo = (b.getChiTietDichVu() != null && !b.getChiTietDichVu().trim().isEmpty())
+                        ? ("Món đã gọi: " + b.getChiTietDichVu())
+                        : "Chưa gọi thêm nước";
+                TextView tvP2 = new TextView(this);
+                tvP2.setText("Khách: " + b.getTenKhach() + " • " + drinkInfo);
+                tvP2.setTextColor(Color.parseColor("#374151"));
+                tvP2.setTextSize(12f);
+                payRow.addView(tvP2);
+
+                payRow.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlg.dismiss();
+                        SanCauLong c = getCourtById(b.getMaSan());
+                        if (c != null) {
+                            handleStaffCourtClick(c);
+                        }
+                    }
+                });
+                root.addView(payRow);
+            }
+        }
+
+        AppCompatButton btnClose = createOutlinePillButton("Đóng thông báo");
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnClose);
+        dlg.show();
     }
 
     /**
@@ -724,8 +2283,10 @@ public class DaviesArenaActivity extends AppCompatActivity {
             topRow.addView(createStatusPill("Chờ xác nhận cọc", "CHO_DUYET"));
             card.addView(topRow);
 
-            card.addView(createKeyValueRow("Nội dung CK", "COC SAN " + b.getMaSan() + " 0901234567", false));
-            card.addView(createKeyValueRow("Cọc cần nhận", formatMoney(b.getTienCoc30()), true));
+            card.addView(createKeyValueRow("Khách hàng", b.getTenKhach() + " (" + b.getSoDienThoai() + ")", false));
+            card.addView(createKeyValueRow("Khung giờ", b.getKhungGio(), false));
+            card.addView(createKeyValueRow("Nội dung CK", "COC SAN " + b.getMaSan() + " " + b.getSoDienThoai(), false));
+            card.addView(createKeyValueRow("Cọc cần nhận (30%)", formatMoney(b.getTienCoc30()), true));
 
             AppCompatButton btnApprove = createPrimaryPillButton("Xác nhận đã nhận cọc 30%");
             btnApprove.setOnClickListener(new View.OnClickListener() {
@@ -735,12 +2296,13 @@ public class DaviesArenaActivity extends AppCompatActivity {
                     SanCauLong court = getCourtById(b.getMaSan());
                     if (court != null) {
                         court.setTrangThai("DA_DAT");
+                        sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DA_DAT");
                     }
-                    DataStore.doanhThuCocQR += b.getTienCoc30();
-                    DataStore.getTodayRevenueRecord().danhSachHoaDon.add(0, new DataStore.HoaDonChiTiet(
-                            "HD-1511-0" + (DataStore.getTodayRevenueRecord().danhSachHoaDon.size() + 1),
-                            "15/11/2026", b.getTenSan(), b.getKhungGio(),
-                            b.getTenKhach(), b.getSoDienThoai(), "Nguyễn Văn Hùng", "Ca Sáng",
+                    DataStore.caHienTaiCocQR += b.getTienCoc30();
+                    DataStore.listHoaDonCaHienTai.add(0, new DataStore.HoaDonChiTiet(
+                            "HD-CA-0" + (DataStore.listHoaDonCaHienTai.size() + 1),
+                            DataStore.getRealTodayDateStr(), b.getTenSan(), b.getKhungGio(),
+                            b.getTenKhach(), b.getSoDienThoai(), currentUserName, "Ca Hiện Tại",
                             b.getTienCoc30(), 0, 0, "Đã cọc 30% qua VietQR", "DA_COC"
                     ));
                     renderScreen();
@@ -749,65 +2311,800 @@ public class DaviesArenaActivity extends AppCompatActivity {
                             "✅",
                             "DUYỆT CỌC VIETQR",
                             "Xác nhận cọc 30% thành công!",
-                            "Đã xác nhận khoản cọc " + formatMoney(b.getTienCoc30()) + " của khách " + b.getTenKhach() + ".\n"
-                                    + b.getTenSan() + " đã chuyển sang màu VÀNG (Đã đặt cọc 30%)."
+                            "Đã ghi nhận khoản cọc " + formatMoney(b.getTienCoc30()) + " vào Doanh thu ca hiện tại.\n"
+                                    + "Bấm [Kết ca & Bàn giao] ở cuối ca trực để đồng bộ sang báo cáo Quản lý."
                     );
                 }
             });
             card.addView(btnApprove);
+
+            AppCompatButton btnReject = createOutlinePillButton("Từ chối / Chưa nhận được cọc");
+            btnReject.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    b.setTrangThai("DA_HUY");
+                    renderScreen();
+                    UiPopupHelper.showWarningWithIcon(
+                            DaviesArenaActivity.this,
+                            "⚠️",
+                            "TỪ CHỐI ĐƠN CỌC",
+                            "Đã hủy đơn chờ duyệt!",
+                            "Đơn đặt " + b.getTenSan() + " của khách " + b.getTenKhach() + " đã được hủy do chưa ghi nhận chuyển khoản cọc."
+                    );
+                }
+            });
+            card.addView(btnReject);
 
             containerDynamicBody.addView(card);
         }
     }
 
     /**
-     * Tab 2 Nhân viên: Điểm uy tín của tôi (Giống hệt Ảnh 8)
+     * Tab 2 Nhân viên: Lịch Ca Trực (Hỗ trợ chọn ngày cụ thể bằng DatePicker + Chuyển tuần trước/sau + Thanh 7 ngày T2..CN + Thẻ cột dọc nét đứt bên trái + Nút Hôm nay, phối màu Emerald Mint của Davies Arena)
+     */
+    private void renderStaffShiftScheduleTab() {
+        DataStore.initIfEmpty();
+
+        if (staffSelectedShiftDayIdx < 0 || staffSelectedShiftDayIdx >= 7) {
+            staffSelectedShiftDayIdx = 3;
+        }
+
+        // Tính 7 ngày thực tế (T2..CN) của tuần đang chọn dựa trên staffShiftYear, staffShiftMonth, staffShiftWeekMondayDay
+        java.util.Calendar calMonday = java.util.Calendar.getInstance();
+        calMonday.set(staffShiftYear, staffShiftMonth - 1, staffShiftWeekMondayDay, 0, 0, 0);
+
+        final String[] dayShorts = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+        final String[] dayFullNames = {"Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"};
+        final String[] dayNums = new String[7];
+        final String[] fullDates = new String[7];
+        final String[] shortDateKeys = new String[7];
+        final boolean[] isTodayArr = new boolean[7];
+
+        final int realTodayDay = DataStore.getRealTodayDay();
+        final int realTodayMonth = DataStore.getRealTodayMonth();
+        final int realTodayYear = DataStore.getRealTodayYear();
+
+        for (int i = 0; i < 7; i++) {
+            java.util.Calendar c = (java.util.Calendar) calMonday.clone();
+            c.add(java.util.Calendar.DAY_OF_MONTH, i);
+            int d = c.get(java.util.Calendar.DAY_OF_MONTH);
+            int m = c.get(java.util.Calendar.MONTH) + 1;
+            int y = c.get(java.util.Calendar.YEAR);
+            dayNums[i] = String.format(Locale.getDefault(), "%02d", d);
+            shortDateKeys[i] = String.format(Locale.getDefault(), "%02d/%02d/%04d", d, m, y);
+            fullDates[i] = String.format(Locale.getDefault(), "%s, %02d/%02d/%04d", dayFullNames[i], d, m, y);
+            isTodayArr[i] = (d == realTodayDay && m == realTodayMonth && y == realTodayYear);
+        }
+
+        java.util.Calendar calSunday = (java.util.Calendar) calMonday.clone();
+        calSunday.add(java.util.Calendar.DAY_OF_MONTH, 6);
+        int monD = calMonday.get(java.util.Calendar.DAY_OF_MONTH);
+        int monM = calMonday.get(java.util.Calendar.MONTH) + 1;
+        int sunD = calSunday.get(java.util.Calendar.DAY_OF_MONTH);
+        int sunM = calSunday.get(java.util.Calendar.MONTH) + 1;
+        int weekOfMonth = ((monD - 1) / 7) + 1;
+        String rangeLabel = String.format(Locale.getDefault(), "%02d/%02d – %02d/%02d", monD, monM, sunD, sunM);
+
+        tvHeaderTitle.setText("Lịch ca trực");
+        tvHeaderSub.setText("Tuần " + weekOfMonth + " (" + rangeLabel + ") • Chạm lịch để chọn ngày cụ thể");
+        tvHeaderGlass.setVisibility(View.GONE);
+
+        final DataStore.ShiftDaySchedule s = DataStore.listLichPhanCa.get(staffSelectedShiftDayIdx);
+        final String myName = DataStore.listNhanVien.get(selectedStaffIndex).getHoTen();
+        final String activeDateKey = shortDateKeys[staffSelectedShiftDayIdx];
+
+        // ==================== 1. THẺ LỊCH TUẦN 7 NGÀY + CHỌN NGÀY CỤ THỂ (DATE PICKER) & CHUYỂN TUẦN ====================
+        LinearLayout calCard = createWhiteCard();
+        calCard.setPadding(dp(12), dp(14), dp(12), dp(14));
+
+        // Dòng tiêu đề kỳ trực + Nút [<] [Chọn ngày cụ thể 📅] [>] + Lọc ca
+        LinearLayout topPeriodRow = new LinearLayout(this);
+        topPeriodRow.setOrientation(LinearLayout.HORIZONTAL);
+        topPeriodRow.setGravity(Gravity.CENTER_VERTICAL);
+        topPeriodRow.setPadding(dp(2), 0, dp(2), dp(10));
+
+        // Nút lùi 1 tuần [◀]
+        TextView btnPrevWeek = new TextView(this);
+        btnPrevWeek.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(34)));
+        btnPrevWeek.setBackgroundResource(R.drawable.bg_input_field_14);
+        btnPrevWeek.setGravity(Gravity.CENTER);
+        btnPrevWeek.setText("◀");
+        btnPrevWeek.setTextColor(Color.parseColor("#065F46"));
+        btnPrevWeek.setTextSize(12.5f);
+        btnPrevWeek.setTypeface(null, Typeface.BOLD);
+        btnPrevWeek.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shiftStaffWeekByDays(-7);
+            }
+        });
+        topPeriodRow.addView(btnPrevWeek);
+
+        LinearLayout periodCol = new LinearLayout(this);
+        periodCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams pColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        pColLp.leftMargin = dp(8);
+        pColLp.rightMargin = dp(6);
+        periodCol.setLayoutParams(pColLp);
+
+        TextView tvSubTitle = new TextView(this);
+        tvSubTitle.setText("Lịch Ca Trực • Chạm chọn ngày 📅");
+        tvSubTitle.setTextColor(Color.parseColor("#6B7280"));
+        tvSubTitle.setTextSize(11f);
+        tvSubTitle.setTypeface(null, Typeface.BOLD);
+        periodCol.addView(tvSubTitle);
+
+        TextView tvMainPeriod = new TextView(this);
+        tvMainPeriod.setSingleLine(true);
+        tvMainPeriod.setText("T" + monM + "/" + staffShiftYear + " (" + rangeLabel + ") ⌄");
+        tvMainPeriod.setTextColor(Color.parseColor("#065F46"));
+        tvMainPeriod.setTextSize(13.5f);
+        tvMainPeriod.setTypeface(null, Typeface.BOLD);
+        periodCol.addView(tvMainPeriod);
+
+        periodCol.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStaffShiftDatePicker();
+            }
+        });
+        topPeriodRow.addView(periodCol);
+
+        // Nút tiến 1 tuần [▶]
+        TextView btnNextWeek = new TextView(this);
+        LinearLayout.LayoutParams nwLp = new LinearLayout.LayoutParams(dp(32), dp(34));
+        nwLp.rightMargin = dp(6);
+        btnNextWeek.setLayoutParams(nwLp);
+        btnNextWeek.setBackgroundResource(R.drawable.bg_input_field_14);
+        btnNextWeek.setGravity(Gravity.CENTER);
+        btnNextWeek.setText("▶");
+        btnNextWeek.setTextColor(Color.parseColor("#065F46"));
+        btnNextWeek.setTextSize(12.5f);
+        btnNextWeek.setTypeface(null, Typeface.BOLD);
+        btnNextWeek.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                shiftStaffWeekByDays(7);
+            }
+        });
+        topPeriodRow.addView(btnNextWeek);
+
+        // Nút lọc nhanh: [Đủ 3 ca] / [Ca của tôi]
+        TextView btnToggleMyShift = new TextView(this);
+        btnToggleMyShift.setBackgroundResource(staffFilterOnlyMyShift ? R.drawable.bg_pill_teal : R.drawable.bg_note_mint);
+        btnToggleMyShift.setPadding(dp(9), dp(6), dp(9), dp(6));
+        btnToggleMyShift.setText(staffFilterOnlyMyShift ? "👤 Ca của tôi" : "👥 Đủ 3 ca");
+        btnToggleMyShift.setTextColor(staffFilterOnlyMyShift ? Color.WHITE : Color.parseColor("#065F46"));
+        btnToggleMyShift.setTextSize(11f);
+        btnToggleMyShift.setTypeface(null, Typeface.BOLD);
+        btnToggleMyShift.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                staffFilterOnlyMyShift = !staffFilterOnlyMyShift;
+                renderScreen();
+            }
+        });
+        topPeriodRow.addView(btnToggleMyShift);
+        calCard.addView(topPeriodRow);
+
+        // Dòng hiển thị tài khoản nhân viên đang đăng nhập (Tách riêng 3 tài khoản hungnv / maitran / namle)
+        LinearLayout myAccountChip = new LinearLayout(this);
+        myAccountChip.setOrientation(LinearLayout.HORIZONTAL);
+        myAccountChip.setGravity(Gravity.CENTER_VERTICAL);
+        myAccountChip.setBackgroundResource(R.drawable.bg_input_field_14);
+        myAccountChip.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.bottomMargin = dp(10);
+        myAccountChip.setLayoutParams(acLp);
+
+        TextView tvMyStaffName = new TextView(this);
+        tvMyStaffName.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvMyStaffName.setText("👤 Tài khoản trực: " + myName);
+        tvMyStaffName.setTextColor(Color.parseColor("#065F46"));
+        tvMyStaffName.setTextSize(13f);
+        tvMyStaffName.setTypeface(null, Typeface.BOLD);
+        myAccountChip.addView(tvMyStaffName);
+
+        myAccountChip.addView(createStatusPill(
+                DataStore.listNhanVien.get(selectedStaffIndex).getChucVu(), "DA_COC"));
+        calCard.addView(myAccountChip);
+
+        // Thanh 7 ngày ngang của tuần đang chọn (T2 .. CN)
+        LinearLayout weekRow = new LinearLayout(this);
+        weekRow.setOrientation(LinearLayout.HORIZONTAL);
+        weekRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        for (int i = 0; i < 7; i++) {
+            final int dayIdx = i;
+            final boolean isSelected = (i == staffSelectedShiftDayIdx);
+            final boolean isToday = isTodayArr[i];
+            DataStore.ShiftDaySchedule dayData = DataStore.listLichPhanCa.get(i);
+
+            boolean hasMorning = myName.equals(dayData.nvCaSang);
+            boolean hasAfternoon = myName.equals(dayData.nvCaChieu);
+            boolean hasEvening = myName.equals(dayData.nvCaToi);
+
+            LinearLayout dayCell = new LinearLayout(this);
+            dayCell.setOrientation(LinearLayout.VERTICAL);
+            dayCell.setGravity(Gravity.CENTER);
+            dayCell.setPadding(0, dp(6), 0, dp(6));
+            LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, dp(66), 1f);
+            if (i < 6) cellLp.rightMargin = dp(4);
+            dayCell.setLayoutParams(cellLp);
+
+            GradientDrawable cellBg = new GradientDrawable();
+            cellBg.setCornerRadius(dp(10));
+            if (isSelected) {
+                cellBg.setColor(Color.parseColor("#D1FAE5"));
+                cellBg.setStroke(dp(1), Color.parseColor("#0D9488"));
+            } else if (isToday) {
+                cellBg.setColor(Color.WHITE);
+                cellBg.setStroke(dp(1), Color.parseColor("#0D9488"));
+            } else {
+                cellBg.setColor(Color.TRANSPARENT);
+            }
+            dayCell.setBackground(cellBg);
+
+            TextView tvNum = new TextView(this);
+            tvNum.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            tvNum.setGravity(Gravity.CENTER);
+            tvNum.setText(dayNums[i]);
+            tvNum.setTextColor(isSelected ? Color.parseColor("#065F46") : Color.parseColor("#111827"));
+            tvNum.setTextSize(15f);
+            tvNum.setTypeface(null, Typeface.BOLD);
+            dayCell.addView(tvNum);
+
+            TextView tvDow = new TextView(this);
+            tvDow.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            tvDow.setGravity(Gravity.CENTER);
+            tvDow.setText(dayShorts[i]);
+            tvDow.setTextColor(isSelected ? Color.parseColor("#065F46") : Color.parseColor("#6B7280"));
+            tvDow.setTextSize(11.5f);
+            tvDow.setPadding(0, dp(2), 0, dp(3));
+            dayCell.addView(tvDow);
+
+            // Chấm màu báo ca trực ở dưới mỗi ngày giống hệt ảnh mẫu
+            LinearLayout dotsRow = new LinearLayout(this);
+            dotsRow.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            dotsRow.setOrientation(LinearLayout.HORIZONTAL);
+            dotsRow.setGravity(Gravity.CENTER);
+
+            if (hasMorning) {
+                dotsRow.addView(createCalendarDot("#0D9488"));
+            }
+            if (hasAfternoon) {
+                dotsRow.addView(createCalendarDot("#F59E0B"));
+            }
+            if (hasEvening) {
+                dotsRow.addView(createCalendarDot("#0284C7"));
+            }
+            if (!hasMorning && !hasAfternoon && !hasEvening) {
+                dotsRow.addView(createCalendarDot("#D1D5DB"));
+            }
+            dayCell.addView(dotsRow);
+
+            dayCell.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    staffSelectedShiftDayIdx = dayIdx;
+                    renderScreen();
+                }
+            });
+            weekRow.addView(dayCell);
+        }
+        calCard.addView(weekRow);
+
+        // Đường kẻ mảnh + Dòng Thứ Ngày Tháng căn giữa bên dưới thanh 7 ngày (Chạm vào cũng mở DatePicker chọn ngày bất kỳ)
+        View div = new View(this);
+        LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        divLp.topMargin = dp(10);
+        divLp.bottomMargin = dp(8);
+        div.setLayoutParams(divLp);
+        div.setBackgroundColor(Color.parseColor("#E5E7EB"));
+        calCard.addView(div);
+
+        TextView tvFullDateCenter = new TextView(this);
+        tvFullDateCenter.setGravity(Gravity.CENTER);
+        tvFullDateCenter.setText("📅 " + fullDates[staffSelectedShiftDayIdx] + " (Chọn ngày khác)");
+        tvFullDateCenter.setTextColor(Color.parseColor("#065F46"));
+        tvFullDateCenter.setTextSize(13.5f);
+        tvFullDateCenter.setTypeface(null, Typeface.BOLD);
+        tvFullDateCenter.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStaffShiftDatePicker();
+            }
+        });
+        calCard.addView(tvFullDateCenter);
+
+        containerDynamicBody.addView(calCard);
+
+        // ==================== 2. DANH SÁCH THẺ CA TRỰC GỌN GÀNG (CHỈ HIỂN THỊ: CA LÀM + SỐ GIỜ LÀM + TÊN NGƯỜI LÀM CA ĐÓ) ====================
+        int shownCards = 0;
+
+        // Ca 1: Ca Sáng (06 -> 12)
+        boolean isMyMorning = myName.equals(s.nvCaSang);
+        if (!staffFilterOnlyMyShift || isMyMorning) {
+            containerDynamicBody.addView(buildTimelineShiftCard(
+                    activeDateKey,
+                    staffSelectedShiftDayIdx,
+                    0,
+                    "06",
+                    "12",
+                    "#D1FAE5",
+                    "#065F46",
+                    "Ca Sáng",
+                    "6 Giờ làm  •  06h00 – 12h00",
+                    s.nvCaSang,
+                    isMyMorning
+            ));
+            shownCards++;
+        }
+
+        // Ca 2: Ca Chiều (12 -> 17)
+        boolean isMyAfternoon = myName.equals(s.nvCaChieu);
+        if (!staffFilterOnlyMyShift || isMyAfternoon) {
+            containerDynamicBody.addView(buildTimelineShiftCard(
+                    activeDateKey,
+                    staffSelectedShiftDayIdx,
+                    1,
+                    "12",
+                    "17",
+                    "#FEF3C7",
+                    "#B45309",
+                    "Ca Chiều",
+                    "5 Giờ làm  •  12h00 – 17h00",
+                    s.nvCaChieu,
+                    isMyAfternoon
+            ));
+            shownCards++;
+        }
+
+        // Ca 3: Ca Tối (17 -> 22)
+        boolean isMyEvening = myName.equals(s.nvCaToi);
+        if (!staffFilterOnlyMyShift || isMyEvening) {
+            containerDynamicBody.addView(buildTimelineShiftCard(
+                    activeDateKey,
+                    staffSelectedShiftDayIdx,
+                    2,
+                    "17",
+                    "22",
+                    "#CCFBF1",
+                    "#0F766E",
+                    "Ca Tối",
+                    "5 Giờ làm  •  17h00 – 22h00",
+                    s.nvCaToi,
+                    isMyEvening
+            ));
+            shownCards++;
+        }
+
+        if (shownCards == 0) {
+            LinearLayout emptyCard = createWhiteCard();
+            TextView tvEmpty = new TextView(this);
+            tvEmpty.setGravity(Gravity.CENTER);
+            tvEmpty.setText("Nhân viên " + myName + " không có ca trực nào trong " + fullDates[staffSelectedShiftDayIdx] + ".");
+            tvEmpty.setTextColor(Color.parseColor("#6B7280"));
+            tvEmpty.setTextSize(14f);
+            emptyCard.addView(tvEmpty);
+            containerDynamicBody.addView(emptyCard);
+        }
+
+        // ==================== 3. DOANH THU CA HIỆN TẠI & NÚT KẾT CA CHUYỂN DỮ LIỆU QUA QUẢN LÝ ====================
+        LinearLayout shiftRevCard = createWhiteCard();
+
+        LinearLayout revTopRow = new LinearLayout(this);
+        revTopRow.setOrientation(LinearLayout.HORIZONTAL);
+        revTopRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvRevTitle = new TextView(this);
+        tvRevTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvRevTitle.setText("💰 Doanh thu ca hiện tại");
+        tvRevTitle.setTextColor(Color.parseColor("#065F46"));
+        tvRevTitle.setTextSize(15.5f);
+        tvRevTitle.setTypeface(null, Typeface.BOLD);
+        revTopRow.addView(tvRevTitle);
+
+        int currentShiftTotal = DataStore.getTongDoanhThuCaHienTai();
+        revTopRow.addView(createStatusPill(
+                currentShiftTotal > 0 ? "Chờ kết ca" : "Đã bàn giao Quản lý",
+                currentShiftTotal > 0 ? "CHO_DUYET" : "DA_COC"));
+        shiftRevCard.addView(revTopRow);
+
+        shiftRevCard.addView(createKeyValueRow("Nhân viên trực ca", myName, false));
+        shiftRevCard.addView(createKeyValueRow("Tiền cọc 30% duyệt trong ca", formatMoney(DataStore.caHienTaiCocQR), false));
+        shiftRevCard.addView(createKeyValueRow("Tiền sân thu tại quầy trong ca", formatMoney(DataStore.caHienTaiTaiQuay), false));
+        shiftRevCard.addView(createKeyValueRow("Tiền nước & phụ kiện trong ca", formatMoney(DataStore.caHienTaiDichVu), false));
+        shiftRevCard.addView(createKeyValueRow("Tổng làm được trong ca", formatMoney(currentShiftTotal), true));
+
+        TextView tvHandoverStatus = new TextView(this);
+        tvHandoverStatus.setPadding(0, dp(4), 0, dp(4));
+        tvHandoverStatus.setText("📌 " + DataStore.lichSuKetCaGanNhat);
+        tvHandoverStatus.setTextColor(Color.parseColor("#6B7280"));
+        tvHandoverStatus.setTextSize(12f);
+        shiftRevCard.addView(tvHandoverStatus);
+
+        AppCompatButton btnCloseShift = createPrimaryPillButton(
+                currentShiftTotal > 0
+                        ? ("✅ Kết ca & Bàn giao " + formatMoney(currentShiftTotal) + " qua Quản lý")
+                        : "✅ Đã kết ca & Chuyển dữ liệu qua Quản lý");
+        btnCloseShift.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStaffCloseShiftHandoverModal(myName);
+            }
+        });
+        shiftRevCard.addView(btnCloseShift);
+        containerDynamicBody.addView(shiftRevCard);
+    }
+
+    private void showStaffCloseShiftHandoverModal(final String staffName) {
+        final int shiftTotal = DataStore.getTongDoanhThuCaHienTai();
+        final int sCoc = DataStore.caHienTaiCocQR;
+        final int sQuay = DataStore.caHienTaiTaiQuay;
+        final int sDv = DataStore.caHienTaiDichVu;
+        final int sOrders = DataStore.listHoaDonCaHienTai.size();
+
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Kết ca & Bàn giao doanh thu"));
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.bg_input_field_14);
+        box.setPadding(dp(14), dp(10), dp(14), dp(10));
+        box.addView(createKeyValueRow("Nhân viên bàn giao", staffName, false));
+        box.addView(createKeyValueRow("Số phiếu thu trong ca", sOrders + " hóa đơn", false));
+        box.addView(createKeyValueRow("[1] Tiền cọc 30% VietQR", formatMoney(sCoc), false));
+        box.addView(createKeyValueRow("[2] Tiền sân thu tại quầy", formatMoney(sQuay), false));
+        box.addView(createKeyValueRow("[3] Nước & phụ kiện", formatMoney(sDv), false));
+        box.addView(createKeyValueRow("TỔNG BÀN GIAO QUẢN LÝ", formatMoney(shiftTotal), true));
+        root.addView(box);
+
+        if (!DataStore.listHoaDonCaHienTai.isEmpty()) {
+            root.addView(createFieldLabel("Các hóa đơn phát sinh trong ca sẽ chuyển sang Quản lý"));
+            for (DataStore.HoaDonChiTiet hd : DataStore.listHoaDonCaHienTai) {
+                root.addView(createKeyValueRow("• #" + hd.maHoaDon + " (" + hd.tenSan + ")",
+                        formatMoney(hd.getTongThu()), false));
+            }
+        }
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        AppCompatButton btnConfirm = createPrimaryPillButton("✅ Xác nhận Kết ca & Chốt sổ qua Quản lý");
+        btnConfirm.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+                if (shiftTotal <= 0 && DataStore.listHoaDonCaHienTai.isEmpty()) {
+                    UiPopupHelper.showInfo(
+                            DaviesArenaActivity.this,
+                            "✅",
+                            "ĐÃ BÀN GIAO DOANH THU",
+                            "Ca trực đã được chốt sổ!",
+                            "Toàn bộ doanh thu trong ca của bạn đã được bàn giao sang trang Quản lý (Tổng doanh thu ngày trên trang Quản lý hiện là "
+                                    + formatMoney(DataStore.getTongDoanhThu()) + ")."
+                    );
+                    return;
+                }
+                int transferred = DataStore.chotKetCaChuyenAdmin(staffName, "Ca Trực");
+                renderScreen();
+                UiPopupHelper.showSuccessWithIcon(
+                        DaviesArenaActivity.this,
+                        "📊",
+                        "KẾT CA & BÀN GIAO THÀNH CÔNG",
+                        "Đã chuyển " + formatMoney(transferred) + " sang Quản lý!",
+                        "• Nhân viên chốt ca: " + staffName
+                                + "\n• Số hóa đơn đã đẩy sang Admin: " + sOrders + " đơn"
+                                + "\n• Tổng doanh thu ngày bên Quản lý đã cập nhật lên: " + formatMoney(DataStore.getTongDoanhThu()) + "."
+                );
+            }
+        });
+        root.addView(btnConfirm);
+
+        AppCompatButton btnClose = createOutlinePillButton("Đóng");
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnClose);
+        dlg.show();
+    }
+
+    private void shiftStaffWeekByDays(int deltaDays) {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(staffShiftYear, staffShiftMonth - 1, staffShiftWeekMondayDay, 0, 0, 0);
+        cal.add(java.util.Calendar.DAY_OF_MONTH, deltaDays);
+        staffShiftYear = cal.get(java.util.Calendar.YEAR);
+        staffShiftMonth = cal.get(java.util.Calendar.MONTH) + 1;
+        staffShiftWeekMondayDay = cal.get(java.util.Calendar.DAY_OF_MONTH);
+        renderScreen();
+    }
+
+    private void showStaffShiftDatePicker() {
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(staffShiftYear, staffShiftMonth - 1, staffShiftWeekMondayDay, 0, 0, 0);
+        cal.add(java.util.Calendar.DAY_OF_MONTH, staffSelectedShiftDayIdx);
+
+        DatePickerDialog dlg = new DatePickerDialog(this, new DatePickerDialog.OnDateSetListener() {
+            @Override
+            public void onDateSet(DatePicker view, int year, int month, int dayOfMonth) {
+                java.util.Calendar picked = java.util.Calendar.getInstance();
+                picked.set(year, month, dayOfMonth, 0, 0, 0);
+                int dow = picked.get(java.util.Calendar.DAY_OF_WEEK); // SUNDAY=1, MONDAY=2..SATURDAY=7
+                int mondayOffset = (dow == java.util.Calendar.SUNDAY) ? 6 : (dow - java.util.Calendar.MONDAY);
+                staffSelectedShiftDayIdx = mondayOffset;
+
+                picked.add(java.util.Calendar.DAY_OF_MONTH, -mondayOffset);
+                staffShiftYear = picked.get(java.util.Calendar.YEAR);
+                staffShiftMonth = picked.get(java.util.Calendar.MONTH) + 1;
+                staffShiftWeekMondayDay = picked.get(java.util.Calendar.DAY_OF_MONTH);
+                renderScreen();
+            }
+        }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH));
+        dlg.show();
+    }
+
+    private View createCalendarDot(String hexColor) {
+        View dot = new View(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(5), dp(5));
+        lp.leftMargin = dp(2);
+        lp.rightMargin = dp(2);
+        dot.setLayoutParams(lp);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setShape(GradientDrawable.OVAL);
+        gd.setColor(Color.parseColor(hexColor));
+        dot.setBackground(gd);
+        return dot;
+    }
+
+    /**
+     * Dựng thẻ Ca Trực tối giản, gọn gàng:
+     * - Cột màu dọc bên trái: Giờ bắt đầu ở đỉnh + Đường kẻ dọc nét đứt ở giữa + Giờ kết thúc ở đáy
+     * - Khối nội dung trắng bên phải chỉ gồm 3 dòng gọn gàng:
+     *   1. Tên ca làm (Ca Sáng / Ca Chiều / Ca Tối)
+     *   2. 🕒 Số giờ làm & Khung giờ
+     *   3. 👤 Tên nhân viên trực ca đó
+     */
+    private View buildTimelineShiftCard(final String dateKey, final int dayIdx, final int shiftSlotIdx,
+                                        final String startHourNum, final String endHourNum,
+                                        final String stripBgHex, final String stripTextHex,
+                                        final String shiftTitle, final String durationAndStartText,
+                                        final String staffAssignedName, final boolean isMyShift) {
+        final String checkInKey = dateKey + "_" + shiftSlotIdx;
+        CardView cardWrap = new CardView(this);
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.bottomMargin = dp(10);
+        cardWrap.setLayoutParams(cardLp);
+        cardWrap.setRadius(dp(14));
+        cardWrap.setCardElevation(dp(2));
+        cardWrap.setCardBackgroundColor(Color.WHITE);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 1. Cột màu dọc bên trái (46dp) có đường kẻ nét đứt ở giữa
+        LinearLayout leftStrip = new LinearLayout(this);
+        leftStrip.setOrientation(LinearLayout.VERTICAL);
+        leftStrip.setGravity(Gravity.CENTER_HORIZONTAL);
+        leftStrip.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(46), ViewGroup.LayoutParams.MATCH_PARENT));
+        leftStrip.setBackgroundColor(Color.parseColor(stripBgHex));
+        leftStrip.setPadding(0, dp(10), 0, dp(10));
+
+        TextView tvStart = new TextView(this);
+        tvStart.setGravity(Gravity.CENTER);
+        tvStart.setText(startHourNum);
+        tvStart.setTextColor(Color.parseColor(stripTextHex));
+        tvStart.setTextSize(14f);
+        tvStart.setTypeface(null, Typeface.BOLD);
+        leftStrip.addView(tvStart);
+
+        // Đường kẻ dọc nét đứt co giãn ở giữa
+        View dashedLineView = new View(this) {
+            private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            {
+                dashPaint.setColor(Color.parseColor(stripTextHex));
+                dashPaint.setStyle(Paint.Style.STROKE);
+                dashPaint.setStrokeWidth(dp(1));
+                dashPaint.setPathEffect(new DashPathEffect(new float[]{dp(4), dp(3)}, 0));
+            }
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                float cx = getWidth() / 2f;
+                canvas.drawLine(cx, dp(2), cx, getHeight() - dp(2), dashPaint);
+            }
+        };
+        LinearLayout.LayoutParams dashLp = new LinearLayout.LayoutParams(dp(12), 0, 1f);
+        dashLp.topMargin = dp(2);
+        dashLp.bottomMargin = dp(2);
+        dashedLineView.setLayoutParams(dashLp);
+        leftStrip.addView(dashedLineView);
+
+        TextView tvEnd = new TextView(this);
+        tvEnd.setGravity(Gravity.CENTER);
+        tvEnd.setText(endHourNum);
+        tvEnd.setTextColor(Color.parseColor(stripTextHex));
+        tvEnd.setTextSize(14f);
+        tvEnd.setTypeface(null, Typeface.BOLD);
+        leftStrip.addView(tvEnd);
+
+        row.addView(leftStrip);
+
+        // 2. Cột nội dung bên phải (Chỉ 3 dòng: Ca làm + Số giờ làm + Tên người làm)
+        LinearLayout rightCol = new LinearLayout(this);
+        rightCol.setOrientation(LinearLayout.VERTICAL);
+        rightCol.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        rightCol.setPadding(dp(14), dp(11), dp(14), dp(11));
+
+        // Dòng 1: Tên ca làm + Badge "Ca của bạn" / "Đã nhận ca"
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView tvTitle = new TextView(this);
+        tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tvTitle.setText(shiftTitle);
+        tvTitle.setTextColor(Color.parseColor("#111827"));
+        tvTitle.setTextSize(15.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        titleRow.addView(tvTitle);
+
+        boolean checkedIn = staffCheckedInShiftKeys.contains(checkInKey);
+        if (checkedIn) {
+            titleRow.addView(createStatusPill("✓ Đã nhận ca", "DA_COC"));
+        } else if (isMyShift) {
+            titleRow.addView(createStatusPill("Ca của bạn", "DA_COC"));
+        }
+        rightCol.addView(titleRow);
+
+        // Dòng 2: 🕒 Số giờ làm & khung giờ
+        rightCol.addView(createTimelineInfoLine("🕒", durationAndStartText, "#4B5563", false));
+
+        // Dòng 3: 👤 Tên người làm ca đó
+        rightCol.addView(createTimelineInfoLine("👤", staffAssignedName,
+                isMyShift ? "#065F46" : "#1F2937", true));
+
+        row.addView(rightCol);
+        cardWrap.addView(row);
+
+        // Chạm vào thẻ ca trực -> mở Modal Điểm danh nhận ca
+        cardWrap.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showStaffShiftActionModal(dateKey, dayIdx, shiftSlotIdx, shiftTitle, durationAndStartText, staffAssignedName);
+            }
+        });
+
+        return cardWrap;
+    }
+
+    private LinearLayout createTimelineInfoLine(String icon, String text, String textColorHex, boolean boldText) {
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, dp(5), 0, 0);
+
+        TextView tvIcon = new TextView(this);
+        tvIcon.setLayoutParams(new LinearLayout.LayoutParams(dp(24), ViewGroup.LayoutParams.WRAP_CONTENT));
+        tvIcon.setText(icon);
+        tvIcon.setTextSize(13f);
+        line.addView(tvIcon);
+
+        TextView tvText = new TextView(this);
+        tvText.setText(text);
+        tvText.setTextColor(Color.parseColor(textColorHex));
+        tvText.setTextSize(13.5f);
+        if (boldText) {
+            tvText.setTypeface(null, Typeface.BOLD);
+        }
+        line.addView(tvText);
+        return line;
+    }
+
+    private void showStaffShiftActionModal(final String dateKey, final int dayIdx, final int shiftSlotIdx,
+                                           final String shiftTitle, final String durationText,
+                                           final String assignedStaff) {
+        final DataStore.ShiftDaySchedule daySched = DataStore.listLichPhanCa.get(dayIdx);
+        final String checkInKey = dateKey + "_" + shiftSlotIdx;
+        LinearLayout root = createModalContainer();
+        root.addView(createModalTitle("Chi tiết " + shiftTitle + " • " + daySched.tenThuDayDu));
+
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setBackgroundResource(R.drawable.bg_input_field_14);
+        infoBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+        infoBox.addView(createKeyValueRow("Ngày trực", daySched.tenThuDayDu + ", " + dateKey, false));
+        infoBox.addView(createKeyValueRow("Ca làm việc", shiftTitle, false));
+        infoBox.addView(createKeyValueRow("Số giờ làm", durationText, false));
+        infoBox.addView(createKeyValueRow("Nhân viên trực", assignedStaff, true));
+        infoBox.addView(createKeyValueRow("Trạng thái",
+                staffCheckedInShiftKeys.contains(checkInKey) ? "Đã nhận ca" : "Chưa điểm danh", false));
+        root.addView(infoBox);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+        boolean alreadyChecked = staffCheckedInShiftKeys.contains(checkInKey);
+        AppCompatButton btnCheckIn = createPrimaryPillButton(
+                alreadyChecked ? "✅ Đã điểm danh nhận ca này" : "🕒 Điểm danh nhận ca trực");
+        btnCheckIn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                staffCheckedInShiftKeys.add(checkInKey);
+                dlg.dismiss();
+                renderScreen();
+                UiPopupHelper.showSuccessWithIcon(
+                        DaviesArenaActivity.this,
+                        "✅",
+                        "ĐIỂM DANH CA TRỰC",
+                        "Đã nhận " + shiftTitle + " (" + dateKey + ")!",
+                        "Nhân viên " + assignedStaff + " đã xác nhận nhận " + shiftTitle + " (" + durationText + ")."
+                );
+            }
+        });
+        root.addView(btnCheckIn);
+
+        AppCompatButton btnClose = createOutlinePillButton("Đóng");
+        btnClose.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlg.dismiss();
+            }
+        });
+        root.addView(btnClose);
+        dlg.show();
+    }
+
+    /**
+     * Tab 3 Nhân viên: Điểm uy tín của tài khoản nhân viên đang đăng nhập (hungnv / maitran / namle)
      */
     private void renderStaffReputationTab() {
+        NhanVienUyTin currentStaff = DataStore.listNhanVien.get(selectedStaffIndex);
         tvHeaderTitle.setText("Điểm uy tín của tôi");
-        tvHeaderSub.setText("Chỉ xem – không chỉnh sửa");
+        tvHeaderSub.setText(currentStaff.getHoTen() + " • " + currentStaff.getChucVu());
         tvHeaderGlass.setVisibility(View.GONE);
 
         LinearLayout scoreCard = createWhiteCard();
         scoreCard.setGravity(Gravity.CENTER_HORIZONTAL);
 
-        ArrayList<String> staffNames = new ArrayList<>();
-        for (NhanVienUyTin nv : DataStore.listNhanVien) {
-            staffNames.add(nv.getHoTen());
-        }
-        Spinner spStaff = createStyledSpinner(staffNames, selectedStaffIndex, new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (position != selectedStaffIndex) {
-                    selectedStaffIndex = position;
-                    renderScreen();
-                }
-            }
+        TextView tvStaffIdentity = new TextView(this);
+        tvStaffIdentity.setGravity(Gravity.CENTER);
+        tvStaffIdentity.setText("🧑‍💼 " + currentStaff.getHoTen());
+        tvStaffIdentity.setTextColor(Color.parseColor("#111827"));
+        tvStaffIdentity.setTextSize(17f);
+        tvStaffIdentity.setTypeface(null, Typeface.BOLD);
+        scoreCard.addView(tvStaffIdentity);
 
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {}
-        });
-        scoreCard.addView(spStaff);
-
-        NhanVienUyTin currentStaff = DataStore.listNhanVien.get(selectedStaffIndex);
         TextView tvBigScore = new TextView(this);
         tvBigScore.setGravity(Gravity.CENTER);
         tvBigScore.setText(String.format(Locale.getDefault(), "%.1f / 5.0 ⭐", currentStaff.getDiemTrungBinh()));
         tvBigScore.setTextColor(Color.parseColor("#065F46"));
         tvBigScore.setTextSize(34f);
         tvBigScore.setTypeface(null, Typeface.BOLD);
-        tvBigScore.setPadding(0, dp(10), 0, dp(2));
+        tvBigScore.setPadding(0, dp(8), 0, dp(2));
         scoreCard.addView(tvBigScore);
 
         TextView tvCount = new TextView(this);
         tvCount.setGravity(Gravity.CENTER);
-        tvCount.setText(currentStaff.getSoLuotDanhGia() + " lượt đánh giá");
+        tvCount.setText(currentStaff.getSoLuotDanhGia() + " lượt đánh giá từ khách hàng");
         tvCount.setTextColor(Color.parseColor("#6B7280"));
         tvCount.setTextSize(13f);
         scoreCard.addView(tvCount);
 
         containerDynamicBody.addView(scoreCard);
-        containerDynamicBody.addView(createSectionHeading("Lời khen & góp ý"));
+        containerDynamicBody.addView(createSectionHeading("Lời khen & góp ý dành cho bạn"));
 
         for (DataStore.ReviewItem r : DataStore.listReview) {
             if (r.staffIndex == selectedStaffIndex) {
@@ -930,6 +3227,17 @@ public class DaviesArenaActivity extends AppCompatActivity {
         tvHeroTotal.setTypeface(null, Typeface.BOLD);
         tvHeroTotal.setPadding(0, dp(2), 0, 0);
         heroCard.addView(tvHeroTotal);
+
+        TextView tvShiftHandoverInfo = new TextView(this);
+        tvShiftHandoverInfo.setPadding(0, dp(4), 0, 0);
+        int unclosedShiftRev = DataStore.getTongDoanhThuCaHienTai();
+        tvShiftHandoverInfo.setText(unclosedShiftRev > 0
+                ? ("⏳ Ca trực đang giữ tạm tại quầy: " + formatMoney(unclosedShiftRev) + " (Chờ nhân viên Kết ca)")
+                : ("✅ " + DataStore.lichSuKetCaGanNhat));
+        tvShiftHandoverInfo.setTextColor(Color.parseColor("#A7F3D0"));
+        tvShiftHandoverInfo.setTextSize(11.5f);
+        tvShiftHandoverInfo.setTypeface(null, Typeface.BOLD);
+        heroCard.addView(tvShiftHandoverInfo);
 
         heroCard.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -1338,7 +3646,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         final int[] chosenChieu = {idxChieu};
         final int[] chosenToi = {idxToi};
 
-        assignCard.addView(createFieldLabel("🌅 Ca Sáng (06:00 – 12:00) • Mở sân & Thu ngân"));
+        assignCard.addView(createFieldLabel("🌅 Ca Sáng (06:00 – 12:00)"));
         Spinner spSang = createStyledSpinner(staffNames, idxSang, new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -1349,7 +3657,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         });
         assignCard.addView(spSang);
 
-        assignCard.addView(createFieldLabel("☀️ Ca Chiều (12:00 – 17:00) • Duyệt cọc QR & Trực quầy"));
+        assignCard.addView(createFieldLabel("☀️ Ca Chiều (12:00 – 17:00)"));
         Spinner spChieu = createStyledSpinner(staffNames, idxChieu, new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -1360,7 +3668,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         });
         assignCard.addView(spChieu);
 
-        assignCard.addView(createFieldLabel("🌙 Ca Tối (17:00 – 22:00) • Giờ cao điểm & Chốt sổ"));
+        assignCard.addView(createFieldLabel("🌙 Ca Tối (17:00 – 22:00)"));
         Spinner spToi = createStyledSpinner(staffNames, idxToi, new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -1370,15 +3678,6 @@ public class DaviesArenaActivity extends AppCompatActivity {
             public void onNothingSelected(AdapterView<?> parent) {}
         });
         assignCard.addView(spToi);
-
-        assignCard.addView(createFieldLabel("📝 Ghi chú công việc trong ca"));
-        final EditText edtNote = new EditText(this);
-        edtNote.setBackgroundResource(R.drawable.bg_input_field_14);
-        edtNote.setPadding(dp(12), dp(10), dp(12), dp(10));
-        edtNote.setText(currentShiftDay.ghiChuCa);
-        edtNote.setTextColor(Color.parseColor("#1F2937"));
-        edtNote.setTextSize(13.5f);
-        assignCard.addView(edtNote);
 
         AppCompatButton btnSaveShift = createPrimaryPillButton("💾 Lưu lịch phân ca " + currentShiftDay.tenThuDayDu);
         btnSaveShift.setOnClickListener(new View.OnClickListener() {
@@ -1391,7 +3690,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
                 currentShiftDay.nvCaSang = nvS;
                 currentShiftDay.nvCaChieu = nvC;
                 currentShiftDay.nvCaToi = nvT;
-                currentShiftDay.ghiChuCa = edtNote.getText().toString().trim();
+                currentShiftDay.ghiChuCa = "";
 
                 for (NhanVienUyTin nv : DataStore.listNhanVien) {
                     if (nv.getHoTen().equals(nvS)) {
@@ -1444,10 +3743,6 @@ public class DaviesArenaActivity extends AppCompatActivity {
             sumCard.addView(createKeyValueRow("🌅 Ca Sáng (06:00 – 12:00)", s.nvCaSang, false));
             sumCard.addView(createKeyValueRow("☀️ Ca Chiều (12:00 – 17:00)", s.nvCaChieu, false));
             sumCard.addView(createKeyValueRow("🌙 Ca Tối (17:00 – 22:00)", s.nvCaToi, false));
-
-            if (s.ghiChuCa != null && !s.ghiChuCa.isEmpty()) {
-                sumCard.addView(createMintNote("📌 " + s.ghiChuCa));
-            }
 
             sumCard.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -1748,19 +4043,48 @@ public class DaviesArenaActivity extends AppCompatActivity {
             }
             final LichDatSan booking = found;
             LinearLayout root = createModalContainer();
-            root.addView(createModalTitle(court.getTenSan() + " – Đã đặt cọc"));
-            root.addView(createMintNote(booking != null
-                    ? (booking.getKhungGio() + " • Cọc " + formatMoney(booking.getTienCoc30()))
-                    : "Khách đã đặt cọc 30% qua VietQR"));
+            root.addView(createModalTitle(court.getTenSan() + " – Đã đặt cọc 30%"));
+
+            LinearLayout infoBox = new LinearLayout(this);
+            infoBox.setOrientation(LinearLayout.VERTICAL);
+            infoBox.setBackgroundResource(R.drawable.bg_input_field_14);
+            infoBox.setPadding(dp(14), dp(10), dp(14), dp(10));
+            if (booking != null) {
+                infoBox.addView(createKeyValueRow("Khách hàng", booking.getTenKhach() + " (" + booking.getSoDienThoai() + ")", false));
+                infoBox.addView(createKeyValueRow("Khung giờ", booking.getKhungGio(), false));
+                infoBox.addView(createKeyValueRow("Tiền cọc 30% đã trả QR", formatMoney(booking.getTienCoc30()), true));
+                int totalDrink = booking.getTienDichVu();
+                int paidQr = booking.getTienDichVuDaTraQR();
+                int unpaidDrink = Math.max(0, totalDrink - paidQr);
+                infoBox.addView(createKeyValueRow("Khách gọi nước trước",
+                        totalDrink > 0 ? booking.getChiTietDichVu() : "Chưa gọi món nào", false));
+                if (totalDrink > 0) {
+                    infoBox.addView(createKeyValueRow("Thanh toán tiền nước",
+                            unpaidDrink == 0 ? ("Đã trả VietQR (" + formatMoney(paidQr) + ")")
+                                    : ("Cộng bill (" + formatMoney(unpaidDrink) + " chưa thu)"), false));
+                }
+            } else {
+                infoBox.addView(createKeyValueRow("Trạng thái", "Khách đã đặt cọc 30% qua VietQR", false));
+            }
+            root.addView(infoBox);
+
+            if (booking != null) {
+                ArrayList<DataStore.DonGoiDichVu> preOrders = getServiceOrdersForBooking(booking.getId(), court.getId());
+                for (DataStore.DonGoiDichVu ord : preOrders) {
+                    root.addView(buildCompactServiceOrderRow(ord, booking, true));
+                }
+            }
 
             final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
-            AppCompatButton btnCheckIn = createPrimaryPillButton("Check-in Mở sân");
+            AppCompatButton btnCheckIn = createPrimaryPillButton("🏸 Check-in Mở sân cho khách vào chơi");
             btnCheckIn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     court.setTrangThai("DANG_CHOI");
+                    sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DANG_CHOI");
                     if (booking != null) {
                         booking.setTrangThai("DANG_CHOI");
+                        booking.setStartTimeMillis(System.currentTimeMillis());
                     }
                     dlg.dismiss();
                     renderScreen();
@@ -1769,11 +4093,23 @@ public class DaviesArenaActivity extends AppCompatActivity {
                             "🏸",
                             "CHECK-IN MỞ SÂN",
                             "Đã mở " + court.getTenSan() + " thành công!",
-                            court.getTenSan() + " đã chuyển sang trạng thái ĐANG CHƠI (Màu đỏ).\nĐồng hồ tính giờ thực tế đã bắt đầu chạy."
+                            court.getTenSan() + " đã chuyển sang trạng thái ĐANG CHƠI (Màu đỏ).\nĐồng hồ tính giờ thực tế đã bắt đầu đếm từ 00:00:00."
                     );
                 }
             });
             root.addView(btnCheckIn);
+
+            if (booking != null) {
+                AppCompatButton btnPreDrink = createOutlinePillButton("+ Thêm nước uống / phụ kiện cho sân này");
+                btnPreDrink.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlg.dismiss();
+                        showStaffAddServiceVisualModal(court, booking);
+                    }
+                });
+                root.addView(btnPreDrink);
+            }
 
             AppCompatButton btnClose = createOutlinePillButton("Đóng");
             btnClose.setOnClickListener(new View.OnClickListener() {
@@ -1799,15 +4135,195 @@ public class DaviesArenaActivity extends AppCompatActivity {
             if (active != null) {
                 showStaffPlayingModal(court, active);
             }
+        } else if ("TRONG".equals(st)) {
+            LichDatSan pendingBook = null;
+            LichDatSan completedBook = null;
+            for (LichDatSan b : DataStore.listLichDat) {
+                if (b.getMaSan() == court.getId()) {
+                    if ("CHO_DUYET".equals(b.getTrangThai()) && pendingBook == null) {
+                        pendingBook = b;
+                    } else if ("HOAN_THANH".equals(b.getTrangThai()) && completedBook == null) {
+                        completedBook = b;
+                    }
+                }
+            }
+            final LichDatSan fPending = pendingBook;
+            final LichDatSan fCompleted = completedBook;
+
+            LinearLayout root = createModalContainer();
+            root.addView(createModalTitle(court.getTenSan() + " – Thông tin & Mở sân"));
+
+            final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
+
+            // Nếu sân này đang có đơn đặt cọc chờ duyệt -> hiện ngay trên đầu để nhân viên duyệt luôn
+            if (fPending != null) {
+                LinearLayout pendBox = new LinearLayout(this);
+                pendBox.setOrientation(LinearLayout.VERTICAL);
+                pendBox.setBackgroundResource(R.drawable.bg_badge_gold);
+                pendBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                pLp.bottomMargin = dp(8);
+                pendBox.setLayoutParams(pLp);
+
+                TextView tvPT = new TextView(this);
+                tvPT.setText("🔔 Khách vừa đặt cọc chờ duyệt trên " + court.getTenSan());
+                tvPT.setTextColor(Color.parseColor("#92400E"));
+                tvPT.setTextSize(13.5f);
+                tvPT.setTypeface(null, Typeface.BOLD);
+                pendBox.addView(tvPT);
+
+                pendBox.addView(createKeyValueRow("Khách hàng", fPending.getTenKhach() + " (" + fPending.getSoDienThoai() + ")", false));
+                pendBox.addView(createKeyValueRow("Khung giờ", fPending.getKhungGio(), false));
+                pendBox.addView(createKeyValueRow("Cọc 30% VietQR", formatMoney(fPending.getTienCoc30()), true));
+
+                AppCompatButton btnApproveHere = createPrimaryPillButton("✓ Xác nhận duyệt cọc 30% cho " + fPending.getTenKhach());
+                btnApproveHere.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        fPending.setTrangThai("DA_COC");
+                        court.setTrangThai("DA_DAT");
+                        sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DA_DAT");
+                        DataStore.caHienTaiCocQR += fPending.getTienCoc30();
+                        DataStore.listHoaDonCaHienTai.add(0, new DataStore.HoaDonChiTiet(
+                                "HD-CA-0" + (DataStore.listHoaDonCaHienTai.size() + 1),
+                                DataStore.getRealTodayDateStr(), fPending.getTenSan(), fPending.getKhungGio(),
+                                fPending.getTenKhach(), fPending.getSoDienThoai(), currentUserName, "Ca Hiện Tại",
+                                fPending.getTienCoc30(), 0, 0, "Đã cọc 30% qua VietQR", "DA_COC"
+                        ));
+                        dlg.dismiss();
+                        renderScreen();
+                        UiPopupHelper.showSuccessWithIcon(
+                                DaviesArenaActivity.this,
+                                "✅",
+                                "DUYỆT CỌC VIETQR",
+                                "Đã duyệt cọc " + court.getTenSan() + " thành công!",
+                                "Khoản cọc " + formatMoney(fPending.getTienCoc30()) + " đã ghi vào Doanh thu ca hiện tại."
+                        );
+                    }
+                });
+                pendBox.addView(btnApproveHere);
+                root.addView(pendBox);
+            }
+
+            // Nếu sân này vừa có lượt chơi đã hoàn thành & thanh toán trong ngày -> hiển thị thông tin lượt vừa thanh toán
+            if (fCompleted != null) {
+                LinearLayout doneBox = new LinearLayout(this);
+                doneBox.setOrientation(LinearLayout.VERTICAL);
+                doneBox.setBackgroundResource(R.drawable.bg_note_mint);
+                doneBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+                LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                dLp.bottomMargin = dp(8);
+                doneBox.setLayoutParams(dLp);
+
+                TextView tvDT = new TextView(this);
+                tvDT.setText("✅ Lượt gần nhất trong ngày: Đã thanh toán 100%");
+                tvDT.setTextColor(Color.parseColor("#065F46"));
+                tvDT.setTextSize(13f);
+                tvDT.setTypeface(null, Typeface.BOLD);
+                doneBox.addView(tvDT);
+
+                doneBox.addView(createKeyValueRow("Khách hàng", fCompleted.getTenKhach() + " (" + fCompleted.getKhungGio() + ")", false));
+                String drinkDone = (fCompleted.getChiTietDichVu() != null && !fCompleted.getChiTietDichVu().isEmpty())
+                        ? (fCompleted.getChiTietDichVu() + " (" + formatMoney(fCompleted.getTienDichVu()) + ")")
+                        : "Không gọi nước";
+                doneBox.addView(createKeyValueRow("Nước đã gọi", drinkDone, false));
+                doneBox.addView(createKeyValueRow("Tổng đã thanh toán",
+                        formatMoney(fCompleted.getTienSan() + fCompleted.getTienDichVu()), false));
+                root.addView(doneBox);
+            }
+
+            root.addView(createFieldLabel("Tên khách vãng lai nhận sân ngay"));
+            final EditText edtGuestName = new EditText(this);
+            edtGuestName.setBackgroundResource(R.drawable.bg_input_field_14);
+            edtGuestName.setPadding(dp(12), dp(10), dp(12), dp(10));
+            edtGuestName.setText("Khách vãng lai tại quầy");
+            edtGuestName.setTextColor(Color.parseColor("#1F2937"));
+            edtGuestName.setTextSize(14f);
+            root.addView(edtGuestName);
+
+            root.addView(createFieldLabel("Số điện thoại liên hệ"));
+            final EditText edtGuestPhone = createEditableNumberBox("0909888777");
+            root.addView(edtGuestPhone);
+
+            root.addView(createFieldLabel("Số giờ đăng ký chơi"));
+            final int[] chosenHours = {2};
+            final TextView tvEstMoney = new TextView(this);
+            tvEstMoney.setPadding(0, dp(6), 0, dp(4));
+            tvEstMoney.setTextColor(Color.parseColor("#065F46"));
+            tvEstMoney.setTextSize(14f);
+            tvEstMoney.setTypeface(null, Typeface.BOLD);
+            tvEstMoney.setText("Tiền sân tạm tính (2 giờ): " + formatMoney(court.getGiaMoiGio() * 2));
+
+            ArrayList<String> hourOpts = new ArrayList<>();
+            hourOpts.add("1 giờ (" + formatMoney(court.getGiaMoiGio()) + ")");
+            hourOpts.add("2 giờ (" + formatMoney(court.getGiaMoiGio() * 2) + ")");
+            hourOpts.add("3 giờ (" + formatMoney(court.getGiaMoiGio() * 3) + ")");
+            Spinner spHours = createStyledSpinner(hourOpts, 1, new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    chosenHours[0] = position + 1;
+                    tvEstMoney.setText("Tiền sân tạm tính (" + chosenHours[0] + " giờ): "
+                            + formatMoney(court.getGiaMoiGio() * chosenHours[0]));
+                }
+
+                @Override
+                public void onNothingSelected(AdapterView<?> parent) {}
+            });
+            root.addView(spHours);
+            root.addView(tvEstMoney);
+
+            AppCompatButton btnWalkIn = createPrimaryPillButton("🏸 Check-in Mở sân khách vãng lai");
+            btnWalkIn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    String gName = edtGuestName.getText().toString().trim();
+                    if (gName.isEmpty()) gName = "Khách vãng lai tại quầy";
+                    String gPhone = edtGuestPhone.getText().toString().trim();
+                    if (gPhone.isEmpty()) gPhone = "0909888777";
+                    int hrs = chosenHours[0];
+
+                    court.setTrangThai("DANG_CHOI");
+                    sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DANG_CHOI");
+                    LichDatSan walkIn = new LichDatSan(
+                            DataStore.nextId(), court.getId(), court.getTenSan(),
+                            gName, gPhone,
+                            "Tại quầy", "Hôm nay • Khách tại quầy (" + hrs + " giờ)",
+                            court.getGiaMoiGio() * hrs, 0, 0, "DANG_CHOI", getShiftStaffForHour(14), false
+                    );
+                    walkIn.setStartTimeMillis(System.currentTimeMillis());
+                    DataStore.listLichDat.add(0, walkIn);
+                    dlg.dismiss();
+                    renderScreen();
+                    UiPopupHelper.showSuccessWithIcon(
+                            DaviesArenaActivity.this,
+                            "🏸",
+                            "MỞ SÂN KHÁCH VÃNG LAI",
+                            "Đã mở " + court.getTenSan() + " cho " + gName + "!",
+                            court.getTenSan() + " (" + hrs + " giờ • " + formatMoney(court.getGiaMoiGio() * hrs)
+                                    + ") đã chuyển sang ĐANG CHƠI và bắt đầu tính giờ."
+                    );
+                }
+            });
+            root.addView(btnWalkIn);
+
+            AppCompatButton btnClose = createOutlinePillButton("Đóng");
+            btnClose.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    dlg.dismiss();
+                }
+            });
+            root.addView(btnClose);
+            dlg.show();
         } else {
             UiPopupHelper.showInfo(
                     this,
-                    "TRONG".equals(st) ? "🟢" : "🛠️",
+                    "🛠️",
                     "TRẠNG THÁI SÂN",
-                    court.getTenSan() + ("TRONG".equals(st) ? " đang trống" : " đang bảo trì"),
-                    "TRONG".equals(st)
-                            ? (court.getTenSan() + " hiện đang trống (" + formatMoney(court.getGiaMoiGio()) + "/giờ), sẵn sàng nhận khách mới.")
-                            : (court.getTenSan() + " hiện đang tạm ngưng hoạt động để bảo trì định kỳ.")
+                    court.getTenSan() + " đang bảo trì",
+                    court.getTenSan() + " hiện đang tạm ngưng hoạt động để bảo trì định kỳ."
             );
         }
     }
@@ -1826,19 +4342,45 @@ public class DaviesArenaActivity extends AppCompatActivity {
         tvTimer.setTextColor(Color.parseColor("#DC2626"));
         tvTimer.setTextSize(30f);
         tvTimer.setTypeface(null, Typeface.BOLD);
-        tvTimer.setText("00:29:20");
-        activeTimerViews.add(tvTimer);
+        registerTimerView(tvTimer, court.getId());
         redBox.addView(tvTimer);
 
         TextView tvSub = new TextView(this);
-        tvSub.setText(booking.getKhungGio());
+        tvSub.setText(booking.getKhungGio() + "\nKhách: " + booking.getTenKhach());
+        tvSub.setGravity(Gravity.CENTER);
         tvSub.setTextColor(Color.parseColor("#991B1B"));
         tvSub.setTextSize(12.5f);
         redBox.addView(tvSub);
         root.addView(redBox);
 
-        root.addView(createSectionHeading("Dịch vụ đang gọi"));
-        root.addView(createKeyValueRow("Tổng tiền nước & phụ kiện", formatMoney(booking.getTienDichVu()), false));
+        root.addView(createSectionHeading("Tình trạng gọi nước & Thanh toán"));
+        ArrayList<DataStore.DonGoiDichVu> courtOrders = getServiceOrdersForBooking(booking.getId(), booking.getMaSan());
+        int totalDrink = booking.getTienDichVu();
+        int paidQr = booking.getTienDichVuDaTraQR();
+        int unpaidBill = Math.max(0, totalDrink - paidQr);
+
+        LinearLayout drinkSumBox = new LinearLayout(this);
+        drinkSumBox.setOrientation(LinearLayout.VERTICAL);
+        drinkSumBox.setBackgroundResource(R.drawable.bg_input_field_14);
+        drinkSumBox.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        if (totalDrink == 0 && courtOrders.isEmpty()) {
+            drinkSumBox.addView(createKeyValueRow("Tình trạng gọi món", "Khách chưa gọi nước / phụ kiện", false));
+        } else {
+            String itemsStr = (booking.getChiTietDichVu() != null && !booking.getChiTietDichVu().trim().isEmpty())
+                    ? booking.getChiTietDichVu() : "Nước uống & phụ kiện";
+            drinkSumBox.addView(createKeyValueRow("Món đã gọi", itemsStr, false));
+            drinkSumBox.addView(createKeyValueRow("Tổng tiền nước", formatMoney(totalDrink), false));
+            drinkSumBox.addView(createKeyValueRow("Đã thanh toán VietQR", formatMoney(paidQr), false));
+            drinkSumBox.addView(createKeyValueRow("Còn phải thu cuối giờ", formatMoney(unpaidBill), unpaidBill > 0));
+        }
+        root.addView(drinkSumBox);
+
+        if (!courtOrders.isEmpty()) {
+            for (DataStore.DonGoiDichVu ord : courtOrders) {
+                root.addView(buildCompactServiceOrderRow(ord, booking, true));
+            }
+        }
 
         final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
 
@@ -1876,10 +4418,55 @@ public class DaviesArenaActivity extends AppCompatActivity {
 
     /**
      * Modal Thêm dịch vụ/nước uống có ảnh chai nước suối, Revive, cầu lông, vợt + nút [-] [+] trực quan
+     * Dùng chung cho cả Khách hàng (gọi nước từ App khi đang chơi) và Nhân viên trực quầy!
      */
     private void showStaffAddServiceVisualModal(final SanCauLong court, final LichDatSan booking) {
+        final boolean isCustomerOrdering = "CUSTOMER".equals(currentRole);
         LinearLayout root = createModalContainer();
-        root.addView(createModalTitle("Thêm dịch vụ • " + court.getTenSan()));
+        root.addView(createModalTitle((isCustomerOrdering ? "🥤 Gọi nước tận sân • " : "Thêm dịch vụ • ") + court.getTenSan()));
+        if (booking.getChiTietDichVu() != null && !booking.getChiTietDichVu().trim().isEmpty()) {
+            root.addView(createMintNote("Đã gọi trên sân này: " + booking.getChiTietDichVu()
+                    + " (" + formatMoney(booking.getTienDichVu()) + ")"));
+        }
+
+        final boolean[] staffPaidNow = {false};
+        if (!isCustomerOrdering) {
+            root.addView(createFieldLabel("Trạng thái thanh toán món vừa thêm"));
+            final LinearLayout payModeRow = new LinearLayout(this);
+            payModeRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams pmLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            pmLp.bottomMargin = dp(6);
+            payModeRow.setLayoutParams(pmLp);
+
+            final TextView[] modeChips = new TextView[2];
+            modeChips[0] = createQuickFilterChip("🧾 Cộng bill cuối giờ", true, true, null);
+            modeChips[1] = createQuickFilterChip("📲 Đã thu tiền / QR ngay", false, false, null);
+
+            modeChips[0].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    staffPaidNow[0] = false;
+                    modeChips[0].setBackgroundResource(R.drawable.bg_pill_teal);
+                    modeChips[0].setTextColor(Color.WHITE);
+                    modeChips[1].setBackgroundResource(R.drawable.bg_input_field_14);
+                    modeChips[1].setTextColor(Color.parseColor("#065F46"));
+                }
+            });
+            modeChips[1].setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    staffPaidNow[0] = true;
+                    modeChips[1].setBackgroundResource(R.drawable.bg_pill_teal);
+                    modeChips[1].setTextColor(Color.WHITE);
+                    modeChips[0].setBackgroundResource(R.drawable.bg_input_field_14);
+                    modeChips[0].setTextColor(Color.parseColor("#065F46"));
+                }
+            });
+            payModeRow.addView(modeChips[0]);
+            payModeRow.addView(modeChips[1]);
+            root.addView(payModeRow);
+        }
 
         final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
 
@@ -1974,7 +4561,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
             btnAdd.setBackgroundResource(R.drawable.bg_pill_teal);
             btnAdd.setPadding(dp(12), 0, dp(12), 0);
             btnAdd.setGravity(Gravity.CENTER);
-            btnAdd.setText("Thêm");
+            btnAdd.setText(isCustomerOrdering ? "Gọi món" : "Thêm");
             btnAdd.setTextColor(Color.WHITE);
             btnAdd.setTextSize(12f);
             btnAdd.setTypeface(null, Typeface.BOLD);
@@ -1989,16 +4576,44 @@ public class DaviesArenaActivity extends AppCompatActivity {
                         );
                         return;
                     }
+                    int subTotal = qty[0] * item.getDonGia();
                     item.setSoLuongTon(item.getSoLuongTon() - qty[0]);
-                    booking.setTienDichVu(booking.getTienDichVu() + qty[0] * item.getDonGia());
+                    sqlHelper.updateServiceAsync(item.getId(), item.getDonGia(), item.getSoLuongTon());
+                    booking.setTienDichVu(booking.getTienDichVu() + subTotal);
+                    boolean paidImmediately = !isCustomerOrdering && staffPaidNow[0];
+                    if (paidImmediately) {
+                        booking.setTienDichVuDaTraQR(booking.getTienDichVuDaTraQR() + subTotal);
+                        DataStore.caHienTaiDichVu += subTotal;
+                    }
+
+                    DataStore.DonGoiDichVu staffOrd = new DataStore.DonGoiDichVu(
+                            DataStore.nextServiceOrderCode(),
+                            booking.getId(),
+                            booking.getMaSan(),
+                            booking.getTenSan(),
+                            "Tại quầy",
+                            qty[0] + "× " + item.getTenMon(),
+                            "",
+                            subTotal,
+                            isCustomerOrdering ? "CHO_GIAO" : "DA_GIAO",
+                            paidImmediately
+                    );
+                    staffOrd.itemQuantities.put(item.getId(), qty[0]);
+                    DataStore.listDonDichVu.add(0, staffOrd);
+                    rebuildBookingServiceSummary(booking);
+
                     tvSub.setText(formatMoney(item.getDonGia()) + " • tồn " + item.getSoLuongTon());
+                    renderScreen();
                     UiPopupHelper.showSuccessWithIcon(
                             DaviesArenaActivity.this,
                             "🥤",
-                            "THÊM DỊCH VỤ VÀO SÂN",
+                            isCustomerOrdering ? "ĐẶT NƯỚC & PHỤ KIỆN TẬN SÂN" : "THÊM DỊCH VỤ VÀO SÂN",
                             "Đã thêm " + qty[0] + " × " + item.getTenMon() + "!",
-                            "Cộng thêm " + formatMoney(qty[0] * item.getDonGia()) + " vào hóa đơn " + court.getTenSan()
-                                    + ".\nTồn kho còn lại: " + item.getSoLuongTon() + " " + item.getDonVi() + "."
+                            (isCustomerOrdering
+                                    ? ("Yêu cầu giao " + qty[0] + " × " + item.getTenMon() + " ra " + court.getTenSan() + " đã được gửi tới quầy trực!\n")
+                                    : "")
+                                    + "Cộng thêm " + formatMoney(qty[0] * item.getDonGia()) + " vào hóa đơn " + court.getTenSan()
+                                    + " (Tổng nước: " + formatMoney(booking.getTienDichVu()) + ")."
                     );
                 }
             });
@@ -2010,12 +4625,16 @@ public class DaviesArenaActivity extends AppCompatActivity {
             root.addView(row);
         }
 
-        AppCompatButton btnBack = createOutlinePillButton("Quay lại");
+        AppCompatButton btnBack = createOutlinePillButton(isCustomerOrdering ? "Hoàn tất & Đóng" : "Quay lại");
         btnBack.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 dlg.dismiss();
-                showStaffPlayingModal(court, booking);
+                if (isCustomerOrdering) {
+                    renderScreen();
+                } else {
+                    showStaffPlayingModal(court, booking);
+                }
             }
         });
         root.addView(btnBack);
@@ -2026,7 +4645,8 @@ public class DaviesArenaActivity extends AppCompatActivity {
         LinearLayout root = createModalContainer();
         root.addView(createModalTitle("Hóa đơn chốt tiền – " + court.getTenSan()));
 
-        final int due = booking.getTienSan() + booking.getTienDichVu() - booking.getTienCoc30();
+        final int due = Math.max(0, booking.getTienSan() + booking.getTienDichVu()
+                - booking.getTienCoc30() - booking.getTienDichVuDaTraQR());
 
         LinearLayout mintCard = new LinearLayout(this);
         mintCard.setOrientation(LinearLayout.VERTICAL);
@@ -2034,7 +4654,13 @@ public class DaviesArenaActivity extends AppCompatActivity {
         mintCard.setPadding(dp(14), dp(12), dp(14), dp(12));
         mintCard.addView(createKeyValueRow("[+] Tiền sân thực tế", formatMoney(booking.getTienSan()), false));
         mintCard.addView(createKeyValueRow("[+] Tiền dịch vụ đã dùng", formatMoney(booking.getTienDichVu()), false));
+        if (booking.getChiTietDichVu() != null && !booking.getChiTietDichVu().trim().isEmpty()) {
+            mintCard.addView(createKeyValueRow("    Chi tiết món", booking.getChiTietDichVu(), false));
+        }
         mintCard.addView(createKeyValueRow("[-] Khấu trừ tiền cọc 30%", "-" + formatMoney(booking.getTienCoc30()), false));
+        if (booking.getTienDichVuDaTraQR() > 0) {
+            mintCard.addView(createKeyValueRow("[-] Nước đã trả qua VietQR", "-" + formatMoney(booking.getTienDichVuDaTraQR()), false));
+        }
         mintCard.addView(createKeyValueRow("[=] TỔNG CẦN THU THÊM", formatMoney(due), true));
         root.addView(mintCard);
 
@@ -2043,8 +4669,8 @@ public class DaviesArenaActivity extends AppCompatActivity {
         for (NhanVienUyTin nv : DataStore.listNhanVien) {
             staffNames.add(nv.getHoTen());
         }
-        final int[] chosenCashier = {0};
-        Spinner spCashier = createStyledSpinner(staffNames, 0, new AdapterView.OnItemSelectedListener() {
+        final int[] chosenCashier = {selectedStaffIndex};
+        Spinner spCashier = createStyledSpinner(staffNames, selectedStaffIndex, new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 chosenCashier[0] = position;
@@ -2061,32 +4687,63 @@ public class DaviesArenaActivity extends AppCompatActivity {
         btnFinish.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                int thuQuay = booking.getTienSan() - booking.getTienCoc30();
-                DataStore.doanhThuTaiQuay += thuQuay;
-                DataStore.doanhThuDichVu += booking.getTienDichVu();
+                int thuQuay = Math.max(0, booking.getTienSan() - booking.getTienCoc30());
+                int unpaidDrinkAtCounter = Math.max(0, booking.getTienDichVu() - booking.getTienDichVuDaTraQR());
+                DataStore.caHienTaiTaiQuay += thuQuay;
+                DataStore.caHienTaiDichVu += unpaidDrinkAtCounter;
+                DataStore.caHienTaiSoDon++;
                 booking.setTrangThai("HOAN_THANH");
                 String cashierName = staffNames.get(chosenCashier[0]);
                 booking.setNhanVienThu(cashierName);
                 court.setTrangThai("TRONG");
+                sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "TRONG");
 
-                DataStore.getTodayRevenueRecord().danhSachHoaDon.add(0, new DataStore.HoaDonChiTiet(
-                        "HD-1511-0" + (DataStore.getTodayRevenueRecord().danhSachHoaDon.size() + 1),
-                        "15/11/2026", court.getTenSan(), booking.getKhungGio(),
-                        booking.getTenKhach(), booking.getSoDienThoai(), cashierName, "Ca Sáng/Chiều",
-                        booking.getTienCoc30(), thuQuay, booking.getTienDichVu(),
-                        booking.getTienDichVu() > 0 ? "Nước uống & phụ kiện tại sân" : "Không gọi dịch vụ",
-                        "HOAN_THANH"
-                ));
+                // Đánh dấu mọi đơn nước đang CHO_GIAO của sân này thành DA_GIAO
+                for (DataStore.DonGoiDichVu d : DataStore.listDonDichVu) {
+                    if ((d.bookingId == booking.getId() || d.maSan == court.getId()) && "CHO_GIAO".equals(d.trangThai)) {
+                        d.trangThai = "DA_GIAO";
+                    }
+                }
+
+                String svcDetail = (booking.getChiTietDichVu() != null && !booking.getChiTietDichVu().trim().isEmpty())
+                        ? booking.getChiTietDichVu()
+                        : (booking.getTienDichVu() > 0 ? "Nước uống & phụ kiện tại sân" : "Không gọi dịch vụ");
+
+                // Lưu vào danh sách hóa đơn của Ca Hiện Tại (Khi nhân viên bấm Kết ca & Bàn giao mới đẩy sang báo cáo Quản lý)
+                boolean updatedInShift = false;
+                for (DataStore.HoaDonChiTiet hd : DataStore.listHoaDonCaHienTai) {
+                    if ("DA_COC".equals(hd.trangThai) && hd.tenSan.equals(court.getTenSan())) {
+                        hd.trangThai = "HOAN_THANH";
+                        hd.nhanVienThu = cashierName;
+                        hd.caTruc = DataStore.listNhanVien.get(chosenCashier[0]).getChucVu();
+                        hd.tienThuTaiQuay = thuQuay;
+                        hd.tienDichVu = booking.getTienDichVu();
+                        hd.chiTietDichVu = svcDetail;
+                        updatedInShift = true;
+                        break;
+                    }
+                }
+                if (!updatedInShift) {
+                    DataStore.listHoaDonCaHienTai.add(0, new DataStore.HoaDonChiTiet(
+                            "HD-CA-0" + (DataStore.listHoaDonCaHienTai.size() + 1),
+                            DataStore.getRealTodayDateStr(), court.getTenSan(), booking.getKhungGio(),
+                            booking.getTenKhach(), booking.getSoDienThoai(), cashierName,
+                            DataStore.listNhanVien.get(chosenCashier[0]).getChucVu(),
+                            booking.getTienCoc30(), thuQuay, booking.getTienDichVu(),
+                            svcDetail,
+                            "HOAN_THANH"
+                    ));
+                }
 
                 dlg.dismiss();
                 renderScreen();
                 UiPopupHelper.showSuccessWithIcon(
                         DaviesArenaActivity.this,
                         "💰",
-                        "HOÀN TẤT CHECK-OUT",
-                        "Đã thu tiền & Trả sân thành công!",
-                        "Đã thu thêm " + formatMoney(due) + " tại " + court.getTenSan() + " (Thu ngân: " + cashierName + ").\n"
-                                + "Sân đã trở về trạng thái TRỐNG và mở khóa đánh giá cho khách hàng."
+                        "HOÀN TẤT THU TIỀN TRONG CA",
+                        "Đã thu thêm " + formatMoney(due) + " vào Ca trực!",
+                        "• Doanh thu ca hiện tại của bạn: " + formatMoney(DataStore.getTongDoanhThuCaHienTai())
+                                + "\n• Hãy vào tab [📅 Ca trực] và bấm [Kết ca & Bàn giao doanh thu] khi hết ca để đẩy số liệu sang trang Quản lý."
                 );
             }
         });
@@ -2120,7 +4777,51 @@ public class DaviesArenaActivity extends AppCompatActivity {
         final LinearLayout starsRow = new LinearLayout(this);
         starsRow.setOrientation(LinearLayout.HORIZONTAL);
         starsRow.setGravity(Gravity.CENTER);
-        starsRow.setPadding(0, dp(10), 0, dp(6));
+        starsRow.setPadding(0, dp(10), 0, dp(2));
+
+        final TextView tvStarMood = new TextView(this);
+        tvStarMood.setGravity(Gravity.CENTER);
+        tvStarMood.setText("Tuyệt vời • Rất hài lòng (5/5)");
+        tvStarMood.setTextColor(Color.parseColor("#065F46"));
+        tvStarMood.setTextSize(12.5f);
+        tvStarMood.setTypeface(null, Typeface.BOLD);
+        tvStarMood.setPadding(0, 0, 0, dp(6));
+
+        final String[] positiveTags = {"Phục vụ nhiệt tình", "Giao nước nhanh", "Sân sạch đẹp", "Check-in nhanh"};
+        final String[] neutralTags = {"Phục vụ tạm ổn", "Giao nước hơi chậm", "Sân hơi nóng", "Chờ nhận sân lâu"};
+        final String[] negativeTags = {"Thái độ chưa tốt", "Giao nước quá chậm", "Làm thủ tục lâu", "Sân chưa vệ sinh"};
+
+        final String[] currentTagOptions = {
+                positiveTags[0], positiveTags[1], positiveTags[2], positiveTags[3]
+        };
+        final boolean[] tagSelected = {true, true, false, false};
+        final TextView[] tagViews = new TextView[4];
+
+        final TextView tvTagSectionLabel = createFieldLabel("Chọn nhanh lời khen");
+        final EditText edtComment = new EditText(this);
+        edtComment.setBackgroundResource(R.drawable.bg_input_field_14);
+        edtComment.setPadding(dp(12), dp(10), dp(12), dp(10));
+        edtComment.setHint("Chia sẻ trải nghiệm của bạn...");
+        edtComment.setText("Phục vụ nhiệt tình, giao nước ra sân nhanh!");
+        edtComment.setTextSize(13.5f);
+
+        final Runnable refreshTagChipStyles = new Runnable() {
+            @Override
+            public void run() {
+                boolean isLowRating = selectedStars[0] <= 2;
+                for (int i = 0; i < 4; i++) {
+                    if (tagViews[i] == null) continue;
+                    tagViews[i].setText(currentTagOptions[i]);
+                    if (tagSelected[i]) {
+                        tagViews[i].setBackgroundResource(isLowRating ? R.drawable.bg_badge_bad : R.drawable.bg_pill_teal);
+                        tagViews[i].setTextColor(isLowRating ? Color.parseColor("#991B1B") : Color.WHITE);
+                    } else {
+                        tagViews[i].setBackgroundResource(R.drawable.bg_input_field_14);
+                        tagViews[i].setTextColor(isLowRating ? Color.parseColor("#991B1B") : Color.parseColor("#065F46"));
+                    }
+                }
+            }
+        };
 
         final TextView[] starViews = new TextView[5];
         for (int i = 0; i < 5; i++) {
@@ -2134,22 +4835,75 @@ public class DaviesArenaActivity extends AppCompatActivity {
                 public void onClick(View v) {
                     selectedStars[0] = starVal;
                     for (int k = 0; k < 5; k++) {
-                        starViews[k].setAlpha(k < starVal ? 1.0f : 0.3f);
+                        starViews[k].setAlpha(k < starVal ? 1.0f : 0.28f);
                     }
+                    String[] srcTags;
+                    if (starVal <= 2) {
+                        srcTags = negativeTags;
+                        tvStarMood.setText(starVal == 1
+                                ? "Rất tệ • Cần phản ánh gấp (1/5)"
+                                : "Không hài lòng • Cần chấn chỉnh (2/5)");
+                        tvStarMood.setTextColor(Color.parseColor("#DC2626"));
+                        tvTagSectionLabel.setText("Chọn vấn đề bạn chưa hài lòng");
+                        edtComment.setText("Nhân viên làm thủ tục chậm, phục vụ chưa chu đáo.");
+                    } else if (starVal == 3) {
+                        srcTags = neutralTags;
+                        tvStarMood.setText("Bình thường • Cần cải thiện thêm (3/5)");
+                        tvStarMood.setTextColor(Color.parseColor("#D97706"));
+                        tvTagSectionLabel.setText("Chọn góp ý cải thiện");
+                        edtComment.setText("Dịch vụ tạm ổn, cần hỗ trợ nhanh hơn.");
+                    } else {
+                        srcTags = positiveTags;
+                        tvStarMood.setText(starVal == 5
+                                ? "Tuyệt vời • Rất hài lòng (5/5)"
+                                : "Tốt • Hài lòng phục vụ (4/5)");
+                        tvStarMood.setTextColor(Color.parseColor("#065F46"));
+                        tvTagSectionLabel.setText("Chọn nhanh lời khen");
+                        edtComment.setText("Phục vụ nhiệt tình, giao nước ra sân nhanh!");
+                    }
+                    for (int idx = 0; idx < 4; idx++) {
+                        currentTagOptions[idx] = srcTags[idx];
+                        tagSelected[idx] = (idx < 2);
+                    }
+                    refreshTagChipStyles.run();
                 }
             });
             starViews[i] = tvStar;
             starsRow.addView(tvStar);
         }
         root.addView(starsRow);
+        root.addView(tvStarMood);
+        root.addView(tvTagSectionLabel);
+
+        LinearLayout tagRow1 = new LinearLayout(this);
+        tagRow1.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tLp.bottomMargin = dp(6);
+        tagRow1.setLayoutParams(tLp);
+
+        LinearLayout tagRow2 = new LinearLayout(this);
+        tagRow2.setOrientation(LinearLayout.HORIZONTAL);
+        tagRow2.setLayoutParams(tLp);
+
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            final TextView chip = createQuickFilterChip(currentTagOptions[i], tagSelected[i], i % 2 == 0, null);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    tagSelected[idx] = !tagSelected[idx];
+                    refreshTagChipStyles.run();
+                }
+            });
+            tagViews[i] = chip;
+            if (i < 2) tagRow1.addView(chip);
+            else tagRow2.addView(chip);
+        }
+        root.addView(tagRow1);
+        root.addView(tagRow2);
 
         root.addView(createFieldLabel("Nhận xét chi tiết"));
-        final EditText edtComment = new EditText(this);
-        edtComment.setBackgroundResource(R.drawable.bg_input_field_14);
-        edtComment.setPadding(dp(12), dp(10), dp(12), dp(10));
-        edtComment.setHint("Chia sẻ trải nghiệm của bạn...");
-        edtComment.setText("Phục vụ nhiệt tình, sân sạch đẹp!");
-        edtComment.setTextSize(13.5f);
         root.addView(edtComment);
 
         final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
@@ -2170,13 +4924,17 @@ public class DaviesArenaActivity extends AppCompatActivity {
                         break;
                     }
                 }
+                ArrayList<String> chosenChips = new ArrayList<>();
+                for (int i = 0; i < 4; i++) {
+                    if (tagSelected[i]) chosenChips.add(currentTagOptions[i]);
+                }
                 String cleanReviewer = (currentUserName == null || currentUserName.contains("\uFFFD")
                         || "Khách Hàng".equalsIgnoreCase(currentUserName.trim()))
                         ? "Nguyễn Minh Khang" : currentUserName.trim();
                 DataStore.listReview.add(0, new DataStore.ReviewItem(
                         staffIdx, booking.getNhanVienThu(), cleanReviewer, st,
                         cmt.isEmpty() ? "(Không có nhận xét)" : cmt,
-                        new String[]{"Phục vụ nhiệt tình", "Sân sạch đẹp"}));
+                        chosenChips.toArray(new String[0])));
                 dlg.dismiss();
                 renderScreen();
                 UiPopupHelper.showSuccessWithIcon(
@@ -2185,13 +4943,11 @@ public class DaviesArenaActivity extends AppCompatActivity {
                         "ĐÁNH GIÁ NHÂN VIÊN",
                         "Gửi đánh giá thành công!",
                         "Cảm ơn bạn đã chấm " + st + " sao cho nhân viên " + booking.getNhanVienThu() + ".\n"
-                                + "Nhận xét của bạn đã được cập nhật vào Bảng xếp hạng uy tín."
+                                + "Nhận xét của bạn đã được đồng bộ vào Bảng xếp hạng uy tín."
                 );
             }
         });
         root.addView(btnSend);
-
-        root.addView(createMintNote("Mỗi hóa đơn chỉ được đánh giá 1 lần duy nhất."));
         dlg.show();
     }
 
@@ -2261,8 +5017,6 @@ public class DaviesArenaActivity extends AppCompatActivity {
         mintBox.addView(createKeyValueRow("Số đơn đã hoàn thành", d.soDonHoanThanh + " đơn", false));
         mintBox.addView(createKeyValueRow("TỔNG DOANH THU", formatMoney(d.getTongDoanhThu()), true));
         root.addView(mintBox);
-
-        root.addView(createMintNote("Sử dụng thanh chọn ngày hoặc lịch DatePicker để xem doanh thu & hóa đơn từ ngày 01/11 đến 30/11/2026."));
 
         final AlertDialog dlg = new AlertDialog.Builder(this).setView(root).create();
         AppCompatButton btnClose = createPrimaryPillButton("Đóng bảng kê");
@@ -2633,10 +5387,9 @@ public class DaviesArenaActivity extends AppCompatActivity {
 
     private View buildSingleCourtTile(final SanCauLong court, final boolean isCustomerMode, boolean hasRightMargin) {
         FrameLayout tile = new FrameLayout(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(122), 1f);
         if (hasRightMargin) lp.rightMargin = dp(12);
         tile.setLayoutParams(lp);
-        tile.setMinimumHeight(dp(110));
         tile.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         String st = court.getTrangThai();
@@ -2700,15 +5453,14 @@ public class DaviesArenaActivity extends AppCompatActivity {
         tvTag.setTypeface(null, Typeface.BOLD);
         content.addView(tvTag);
 
-        // Nếu ở màn Nhân viên và sân ĐANG CHƠI -> hiện đồng hồ đếm giây thực tế 00:29:20
+        // Nếu ở màn Nhân viên và sân ĐANG CHƠI -> hiện đồng hồ đếm giây thực tế của từng sân
         if (!isCustomerMode && "DANG_CHOI".equals(st)) {
             TextView tvTimer = new TextView(this);
-            tvTimer.setPadding(0, dp(6), 0, 0);
+            tvTimer.setPadding(0, dp(5), 0, 0);
             tvTimer.setTextColor(Color.WHITE);
-            tvTimer.setTextSize(17f);
+            tvTimer.setTextSize(16.5f);
             tvTimer.setTypeface(null, Typeface.BOLD);
-            tvTimer.setText("00:29:20");
-            activeTimerViews.add(tvTimer);
+            registerTimerView(tvTimer, court.getId());
             content.addView(tvTimer);
         }
 
@@ -2721,6 +5473,46 @@ public class DaviesArenaActivity extends AppCompatActivity {
                     if ("TRONG".equals(court.getTrangThai())) {
                         selectedCourtId = court.getId();
                         renderScreen();
+                    } else if ("DANG_CHOI".equals(court.getTrangThai()) || "DA_DAT".equals(court.getTrangThai())) {
+                        LichDatSan matched = null;
+                        for (LichDatSan b : DataStore.listLichDat) {
+                            if (b.getMaSan() == court.getId()
+                                    && ("DANG_CHOI".equals(b.getTrangThai()) || "DA_COC".equals(b.getTrangThai()))) {
+                                matched = b;
+                                break;
+                            }
+                        }
+                        if (matched != null) {
+                            final LichDatSan targetBooking = matched;
+                            UiPopupHelper.showSuccessWithAction(
+                                    DaviesArenaActivity.this,
+                                    "🥤",
+                                    court.getTenSan().toUpperCase(),
+                                    court.getTenSan() + " (" + getCourtStatusLabel(court.getTrangThai()) + ")",
+                                    "Khung giờ: " + targetBooking.getKhungGio()
+                                            + "\nNước & phụ kiện đã gọi: " + formatMoney(targetBooking.getTienDichVu())
+                                            + "\nBạn có muốn gọi thêm nước uống, cầu lông hoặc thuê vợt giao ra " + court.getTenSan() + " không?",
+                                    "🥤 Mở tab Gọi nước cho " + court.getTenSan(),
+                                    0,
+                                    new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            customerDrinkBookingId = targetBooking.getId();
+                                            currentTab = 2;
+                                            renderScreen();
+                                        }
+                                    }
+                            );
+                        } else {
+                            UiPopupHelper.showWarningWithIcon(
+                                    DaviesArenaActivity.this,
+                                    "🏸",
+                                    "SÂN ĐANG BẬN",
+                                    court.getTenSan() + " hiện không trống",
+                                    court.getTenSan() + " đang ở trạng thái: " + getCourtStatusLabel(court.getTrangThai())
+                                            + ".\nVui lòng chọn các sân màu xanh lá (TRỐNG) để đặt lịch."
+                            );
+                        }
                     } else {
                         UiPopupHelper.showWarningWithIcon(
                                 DaviesArenaActivity.this,
@@ -2832,7 +5624,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
             card.addView(chipRow);
         }
 
-        if (r.stars <= 2 && showStaffHeader) {
+        if (r.stars <= 2) {
             final DataStore.ReviewItem reviewRef = r;
             TextView tvWarn = new TextView(this);
             LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(
@@ -2842,22 +5634,26 @@ public class DaviesArenaActivity extends AppCompatActivity {
             if (r.resolved) {
                 tvWarn.setBackgroundResource(R.drawable.bg_badge_good);
                 tvWarn.setPadding(dp(10), dp(6), dp(10), dp(6));
-                tvWarn.setText("✅ Đã xử lý: " + r.adminNote);
+                tvWarn.setText("✅ Quản lý đã xử lý: " + r.adminNote);
                 tvWarn.setTextColor(Color.parseColor("#065F46"));
             } else {
                 tvWarn.setBackgroundResource(R.drawable.bg_badge_bad);
                 tvWarn.setPadding(dp(10), dp(6), dp(10), dp(6));
-                tvWarn.setText("⚠️ Cần xử lý khiếu nại (Chạm để xử lý)");
+                tvWarn.setText(showStaffHeader
+                        ? "⚠️ Cần xử lý khiếu nại (Chạm để xử lý)"
+                        : "⚠️ Đánh giá cần rút kinh nghiệm phục vụ");
                 tvWarn.setTextColor(Color.parseColor("#991B1B"));
             }
             tvWarn.setTextSize(12f);
             tvWarn.setTypeface(null, Typeface.BOLD);
-            card.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    showAdminComplaintModal(reviewRef);
-                }
-            });
+            if (showStaffHeader) {
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showAdminComplaintModal(reviewRef);
+                    }
+                });
+            }
             card.addView(tvWarn);
         }
 
