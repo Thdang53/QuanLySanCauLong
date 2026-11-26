@@ -14,12 +14,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Kết nối từ Android Emulator (10.0.2.2:8080) tới Backend Server & Microsoft SQL Server (.\SQLEXPRESS -> BadmintonDB).
+ * Kết nối từ Android Emulator (10.0.2.2:8080) tới Backend Server & Microsoft SQL Server (BadmintonDB).
  */
 public class SqlServerHelper {
 
-    private static final String BASE_URL = "http://10.0.2.2:8080/api/auth";
-    private static final String ADMIN_URL = "http://10.0.2.2:8080/api/admin";
+    private static final String ROOT_URL = "http://10.0.2.2:8080/api";
+    private static final String BASE_URL = ROOT_URL + "/auth";
+    private static final String ADMIN_URL = ROOT_URL + "/admin";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -107,7 +108,7 @@ public class SqlServerHelper {
         if ("hungnv".equalsIgnoreCase(username) || "nhanvien".equalsIgnoreCase(username)) return "Nguyễn Văn Hùng";
         if ("maitran".equalsIgnoreCase(username)) return "Trần Thị Mai";
         if ("namle".equalsIgnoreCase(username)) return "Lê Hoàng Nam";
-        if ("quanly".equalsIgnoreCase(username)) return "Quản Lý Sân";
+        if ("quanly".equalsIgnoreCase(username)) return "Chủ sân / Quản lý";
         if ("tuanle".equalsIgnoreCase(username)) return "Lê Tuấn Kiệt";
         if ("baotran".equalsIgnoreCase(username)) return "Trần Quốc Bảo";
         return rawName;
@@ -162,14 +163,12 @@ public class SqlServerHelper {
         });
     }
 
-    public void updateCourtAsync(final int id, final int price, final String status) {
+    private void fireGetAsync(final String fullUrl) {
         executor.execute(new Runnable() {
             @Override
             public void run() {
                 try {
-                    String q = "id=" + id + "&price=" + price
-                            + "&status=" + URLEncoder.encode(status, "UTF-8");
-                    URL url = new URL(ADMIN_URL + "/update-court?" + q);
+                    URL url = new URL(fullUrl);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
                     conn.setConnectTimeout(3000);
@@ -181,60 +180,57 @@ public class SqlServerHelper {
         });
     }
 
-    public void addCourtAsync(final String name, final int price) {
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String q = "name=" + URLEncoder.encode(name, "UTF-8") + "&price=" + price;
-                    URL url = new URL(ADMIN_URL + "/add-court?" + q);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(3000);
-                    conn.setReadTimeout(3000);
-                    conn.getResponseCode();
-                    conn.disconnect();
-                } catch (Exception ignored) {}
-            }
-        });
+    private String enc(String val) {
+        try {
+            return URLEncoder.encode(val == null ? "" : val, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
     }
 
-    public void updateServiceAsync(final int id, final int price, final int stock) {
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String q = "id=" + id + "&price=" + price + "&stock=" + stock;
-                    URL url = new URL(ADMIN_URL + "/update-service?" + q);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(3000);
-                    conn.setReadTimeout(3000);
-                    conn.getResponseCode();
-                    conn.disconnect();
-                } catch (Exception ignored) {}
-            }
-        });
+    public void updateCourtAsync(int id, int price, String status) {
+        fireGetAsync(ADMIN_URL + "/update-court?id=" + id + "&price=" + price + "&status=" + enc(status));
     }
 
-    public void addServiceAsync(final String name, final int price, final String unit, final int stock) {
-        executor.execute(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String q = "name=" + URLEncoder.encode(name, "UTF-8")
-                            + "&price=" + price
-                            + "&unit=" + URLEncoder.encode(unit, "UTF-8")
-                            + "&stock=" + stock;
-                    URL url = new URL(ADMIN_URL + "/add-service?" + q);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(3000);
-                    conn.setReadTimeout(3000);
-                    conn.getResponseCode();
-                    conn.disconnect();
-                } catch (Exception ignored) {}
-            }
-        });
+    public void addCourtAsync(String name, int price) {
+        fireGetAsync(ADMIN_URL + "/add-court?name=" + enc(name) + "&price=" + price);
+    }
+
+    public void updateServiceAsync(int id, int price, int stock) {
+        fireGetAsync(ADMIN_URL + "/update-service?id=" + id + "&price=" + price + "&stock=" + stock);
+    }
+
+    public void addServiceAsync(String name, int price, String unit, int stock) {
+        addServiceWithCategoryAsync(name, price, unit, stock, "drink");
+    }
+
+    public void addServiceWithCategoryAsync(String name, int price, String unit, int stock, String cat) {
+        fireGetAsync(ADMIN_URL + "/add-service?name=" + enc(name) + "&price=" + price
+                + "&unit=" + enc(unit) + "&stock=" + stock + "&cat=" + enc(cat));
+    }
+
+    public void createBookingAsync(int courtId, String dateIso, int from, int to, String slot,
+                                   int fee, int dep, String status, boolean walkin,
+                                   String custName, String phone, int prepaid, String seriesId) {
+        fireGetAsync(ROOT_URL + "/booking/create?court=" + courtId
+                + "&date=" + enc(dateIso) + "&from=" + from + "&to=" + to
+                + "&slot=" + enc(slot) + "&fee=" + fee + "&dep=" + dep
+                + "&status=" + enc(status) + "&walkin=" + (walkin ? 1 : 0)
+                + "&name=" + enc(custName) + "&phone=" + enc(phone)
+                + "&prepaid=" + prepaid + "&series=" + enc(seriesId));
+    }
+
+    public void createInvoiceAsync(String code, String dateIso, String courtName, int fee, int svc,
+                                   int coc, int counter, boolean walkin, String custName,
+                                   String phone, int vipAdd) {
+        fireGetAsync(ROOT_URL + "/invoice/create?code=" + enc(code) + "&date=" + enc(dateIso)
+                + "&court=" + enc(courtName) + "&fee=" + fee + "&svc=" + svc
+                + "&coc=" + coc + "&counter=" + counter + "&walkin=" + (walkin ? 1 : 0)
+                + "&cust=" + enc(custName) + "&phone=" + enc(phone) + "&vipAdd=" + vipAdd);
+    }
+
+    public void logAuditAsync(String time, String who, String role, String action, String detail) {
+        fireGetAsync(ROOT_URL + "/audit/log?time=" + enc(time) + "&who=" + enc(who)
+                + "&role=" + enc(role) + "&action=" + enc(action) + "&detail=" + enc(detail));
     }
 }

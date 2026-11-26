@@ -96,6 +96,7 @@ public class LoginActivity extends AppCompatActivity {
                                         Intent intent = new Intent(LoginActivity.this, DaviesArenaActivity.class);
                                         intent.putExtra("USER_ROLE", account.role);
                                         intent.putExtra("USER_NAME", account.fullName);
+                                        intent.putExtra("USER_PHONE", account.phone);
                                         startActivity(intent);
                                         finish();
                                     }

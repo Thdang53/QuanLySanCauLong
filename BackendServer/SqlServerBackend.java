@@ -13,8 +13,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Backend HTTP Server (Port 8080) kết nối trực tiếp Microsoft SQL Server (.\SQLEXPRESS - BadmintonDB).
- * Hỗ trợ xác thực 3 Role (CUSTOMER, STAFF, ADMIN) và đồng bộ trực tiếp các thao tác Quản lý (Sân, Giá, Kho, Bảo trì).
+ * Backend HTTP Server (Port 8080) kết nối trực tiếp Microsoft SQL Server (.\SQLEXPRESS hoặc .\SQL2025 -> BadmintonDB).
+ * Đồng bộ thực tế cả 3 vai trò (Khách hàng, Nhân viên trực quầy, Chủ sân) bao gồm Đặt sân, Khách vãng lai, Hóa đơn, VIP, Kho và Nhật ký.
  */
 public class SqlServerBackend {
 
@@ -40,9 +40,7 @@ public class SqlServerBackend {
                     }
                 }
                 p.waitFor();
-                if (ok) {
-                    return candidate;
-                }
+                if (ok) return candidate;
             } catch (Exception ignored) {}
         }
         return ".\\SQLEXPRESS";
@@ -51,7 +49,7 @@ public class SqlServerBackend {
     public static void main(String[] args) throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("0.0.0.0", 8080), 0);
 
-        // API 1: Đăng nhập kiểm tra tài khoản trong bảng NGUOI_DUNG (SQL Server)
+        // API 1: Đăng nhập
         server.createContext("/api/auth/login", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -71,7 +69,7 @@ public class SqlServerBackend {
             }
         });
 
-        // API 2: Đăng ký tài khoản Khách hàng mới -> INSERT trực tiếp vào bảng NGUOI_DUNG
+        // API 2: Đăng ký Khách hàng
         server.createContext("/api/auth/register", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -93,18 +91,15 @@ public class SqlServerBackend {
                     return;
                 }
 
-                String insertSql = "SET NOCOUNT ON; INSERT INTO NGUOI_DUNG (TaiKhoan, SoDienThoai, HoTen, MatKhau, VaiTro) "
-                        + "VALUES (N'" + user + "', N'" + phone + "', N'" + name + "', N'" + pass + "', N'CUSTOMER'); SELECT 'OK|Registered';";
+                String insertSql = "SET NOCOUNT ON; INSERT INTO NGUOI_DUNG (TaiKhoan, SoDienThoai, HoTen, MatKhau, VaiTro, DiemVIP) "
+                        + "VALUES (N'" + user + "', N'" + phone + "', N'" + name + "', N'" + pass + "', N'CUSTOMER', 0); SELECT 'OK|Registered';";
                 String insResult = runSqlCmd(insertSql);
-                if (insResult.contains("OK|Registered")) {
-                    sendResponse(exchange, 200, "OK|Registered");
-                } else {
-                    sendResponse(exchange, 500, "ERR|Insert failed");
-                }
+                sendResponse(exchange, insResult.contains("OK|Registered") ? 200 : 500,
+                        insResult.contains("OK|Registered") ? "OK|Registered" : "ERR|Insert failed");
             }
         });
 
-        // API 3: Admin cập nhật giá thuê hoặc trạng thái bảo trì sân (Bảng SAN_CAU_LONG)
+        // API 3: Cập nhật sân
         server.createContext("/api/admin/update-court", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -125,7 +120,7 @@ public class SqlServerBackend {
             }
         });
 
-        // API 4: Admin thêm sân mới (Bảng SAN_CAU_LONG)
+        // API 4: Thêm sân mới
         server.createContext("/api/admin/add-court", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -140,7 +135,7 @@ public class SqlServerBackend {
             }
         });
 
-        // API 5: Admin cập nhật đơn giá & số lượng tồn kho dịch vụ (Bảng DICH_VU)
+        // API 5: Cập nhật mặt hàng kho
         server.createContext("/api/admin/update-service", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -161,7 +156,7 @@ public class SqlServerBackend {
             }
         });
 
-        // API 6: Admin thêm mặt hàng mới vào kho dịch vụ (Bảng DICH_VU)
+        // API 6: Thêm mặt hàng kho
         server.createContext("/api/admin/add-service", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -170,11 +165,89 @@ public class SqlServerBackend {
                 int price = parseIntSafe(params.getOrDefault("price", "15000"), 15000);
                 String unit = escapeSql(params.getOrDefault("unit", "Chai"));
                 int stock = parseIntSafe(params.getOrDefault("stock", "20"), 20);
+                String cat = escapeSql(params.getOrDefault("cat", "drink"));
 
-                String sql = "SET NOCOUNT ON; INSERT INTO DICH_VU (TenDV, DonGia, DonViTinh, SoLuongTon) "
-                        + "VALUES (N'" + name + "', " + price + ", N'" + unit + "', " + stock + "); SELECT 'OK|AddedService';";
+                String sql = "SET NOCOUNT ON; INSERT INTO DICH_VU (TenDV, DonGia, DonViTinh, SoLuongTon, DanhMuc) "
+                        + "VALUES (N'" + name + "', " + price + ", N'" + unit + "', " + stock + ", N'" + cat + "'); SELECT 'OK|AddedService';";
                 String res = runSqlCmd(sql);
                 sendResponse(exchange, 200, res.contains("OK|") ? "OK|AddedService" : "ERR|AddFailed");
+            }
+        });
+
+        // API 7: Tạo đơn đặt sân (Đặt trước hoặc Khách vãng lai)
+        server.createContext("/api/booking/create", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                Map<String, String> p = parseQuery(exchange.getRequestURI().getRawQuery());
+                int courtId = parseIntSafe(p.getOrDefault("court", "1"), 1);
+                String date = escapeSql(p.getOrDefault("date", ""));
+                int from = parseIntSafe(p.getOrDefault("from", "18"), 18);
+                int to = parseIntSafe(p.getOrDefault("to", "20"), 20);
+                String slot = escapeSql(p.getOrDefault("slot", ""));
+                int fee = parseIntSafe(p.getOrDefault("fee", "0"), 0);
+                int dep = parseIntSafe(p.getOrDefault("dep", "0"), 0);
+                String status = escapeSql(p.getOrDefault("status", "CHO_DUYET"));
+                int walkin = parseIntSafe(p.getOrDefault("walkin", "0"), 0);
+                String custName = escapeSql(p.getOrDefault("name", ""));
+                String phone = escapeSql(p.getOrDefault("phone", ""));
+                int prepaid = parseIntSafe(p.getOrDefault("prepaid", "0"), 0);
+                String series = escapeSql(p.getOrDefault("series", ""));
+
+                String sql = "SET NOCOUNT ON; INSERT INTO DAT_SAN (MaSan, MaNguoiDung, NgayChoi, GioBatDau, GioKetThuc, KhungGio, "
+                        + "TienSanTamTinh, TienCoc30PhanTram, TrangThaiDatSan, MaChuoiCoDinh, LaKhachVangLai, TenKhachVangLai, SdtKhachVangLai, TienTraTruoc) "
+                        + "VALUES (" + courtId + ", " + (walkin == 1 ? "NULL" : "1") + ", N'" + date + "', " + from + ", " + to
+                        + ", N'" + slot + "', " + fee + ", " + dep + ", N'" + status + "', "
+                        + (series.isEmpty() ? "NULL" : "N'" + series + "'") + ", " + walkin
+                        + ", N'" + custName + "', N'" + phone + "', " + prepaid + "); SELECT 'OK|CreatedBooking';";
+                String res = runSqlCmd(sql);
+                sendResponse(exchange, 200, res.contains("OK|") ? "OK|CreatedBooking" : "ERR|BookingFailed");
+            }
+        });
+
+        // API 8: Lưu Hóa đơn Check-out & Cộng điểm VIP
+        server.createContext("/api/invoice/create", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                Map<String, String> p = parseQuery(exchange.getRequestURI().getRawQuery());
+                String code = escapeSql(p.getOrDefault("code", "HD0099"));
+                String date = escapeSql(p.getOrDefault("date", ""));
+                String court = escapeSql(p.getOrDefault("court", "Sân 1"));
+                int fee = parseIntSafe(p.getOrDefault("fee", "0"), 0);
+                int svc = parseIntSafe(p.getOrDefault("svc", "0"), 0);
+                int coc = parseIntSafe(p.getOrDefault("coc", "0"), 0);
+                int counter = parseIntSafe(p.getOrDefault("counter", "0"), 0);
+                int walkin = parseIntSafe(p.getOrDefault("walkin", "0"), 0);
+                String cust = escapeSql(p.getOrDefault("cust", ""));
+                String phone = escapeSql(p.getOrDefault("phone", ""));
+                int vipAdd = parseIntSafe(p.getOrDefault("vipAdd", "0"), 0);
+
+                String totalStr = String.valueOf(coc + counter + svc);
+                String sql = "SET NOCOUNT ON; INSERT INTO HOA_DON (MaPhieu, NgayLap, TenSan, TienSanThucTe, TienDichVu, TienCocDaTru, TienThuTaiQuay, TongThanhToan, LaKhachVangLai, TenKhachHang, SdtKhachHang) "
+                        + "VALUES (N'" + code + "', N'" + date + "', N'" + court + "', " + fee + ", " + svc + ", " + coc + ", " + counter + ", " + totalStr + ", " + walkin + ", N'" + cust + "', N'" + phone + "'); ";
+                if (vipAdd > 0 && !phone.isEmpty()) {
+                    sql += "UPDATE NGUOI_DUNG SET DiemVIP = DiemVIP + " + vipAdd + " WHERE SoDienThoai = N'" + phone + "'; ";
+                }
+                sql += "SELECT 'OK|CreatedInvoice';";
+                String res = runSqlCmd(sql);
+                sendResponse(exchange, 200, res.contains("OK|") ? "OK|CreatedInvoice" : "ERR|InvoiceFailed");
+            }
+        });
+
+        // API 9: Ghi Nhật ký thao tác vào SQL Server
+        server.createContext("/api/audit/log", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                Map<String, String> p = parseQuery(exchange.getRequestURI().getRawQuery());
+                String time = escapeSql(p.getOrDefault("time", ""));
+                String who = escapeSql(p.getOrDefault("who", ""));
+                String role = escapeSql(p.getOrDefault("role", ""));
+                String action = escapeSql(p.getOrDefault("action", ""));
+                String detail = escapeSql(p.getOrDefault("detail", ""));
+
+                String sql = "SET NOCOUNT ON; INSERT INTO NHAT_KY_HE_THONG (ThoiDiem, NguoiThucHien, VaiTro, HanhDong, ChiTiet) "
+                        + "VALUES (N'" + time + "', N'" + who + "', N'" + role + "', N'" + action + "', N'" + detail + "'); SELECT 'OK|Logged';";
+                String res = runSqlCmd(sql);
+                sendResponse(exchange, 200, res.contains("OK|") ? "OK|Logged" : "ERR|LogFailed");
             }
         });
 
@@ -189,7 +262,7 @@ public class SqlServerBackend {
     private static String runSqlCmd(String query) {
         try {
             ProcessBuilder pb = new ProcessBuilder(
-                    "sqlcmd", "-S", SQL_SERVER, "-d", DB_NAME, "-h", "-1", "-W", "-f", "o:65001", "-Q", query
+                    "sqlcmd", "-S", SQL_SERVER, "-d", DB_NAME, "-h", "-1", "-W", "-f", "i:65001,o:65001", "-Q", query
             );
             pb.redirectErrorStream(true);
             Process p = pb.start();

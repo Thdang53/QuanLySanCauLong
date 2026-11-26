@@ -6,14 +6,14 @@
     android:layout_height="match_parent"
     android:background="#EEF4F3">
 
-    <!-- ==================== NỘI DUNG CUỘN CHÍNH (HEADER CONG + BODY ĐÈ LÊN -30DP) ==================== -->
+    <!-- ==================== NỘI DUNG CUỘN CHÍNH (HEADER CONG + BODY ĐÈ LÊN -34DP) ==================== -->
     <ScrollView
         android:id="@+id/scrollMainContent"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
         android:fillViewport="true"
-        android:paddingBottom="118dp"
+        android:paddingBottom="116dp"
         android:scrollbars="none">
 
         <LinearLayout
@@ -21,30 +21,30 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <!-- HEADER CONG EMERALD (.hd) ĐỒNG BỘ 100% VỚI MẪU -->
+            <!-- HEADER CONG EMERALD (.hd) ĐỒNG BỘ 100% VỚI MẪU HTML -->
             <FrameLayout
                 android:id="@+id/layoutHeaderCurved"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_header_curved_emerald"
                 android:paddingStart="20dp"
-                android:paddingTop="16dp"
-                android:paddingEnd="16dp"
-                android:paddingBottom="52dp">
+                android:paddingTop="14dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="56dp">
 
-                <!-- Hình lưới sân cầu lông вектор góc phải dưới -->
+                <!-- Hình lưới sân cầu lông góc phải dưới -->
                 <ImageView
-                    android:layout_width="175dp"
-                    android:layout_height="105dp"
+                    android:layout_width="185dp"
+                    android:layout_height="112dp"
                     android:layout_gravity="bottom|end"
-                    android:layout_marginEnd="-8dp"
+                    android:layout_marginEnd="-10dp"
                     android:layout_marginBottom="-28dp"
-                    android:alpha="0.65"
+                    android:alpha="0.52"
                     android:contentDescription="Sân cầu lông"
                     android:scaleType="fitEnd"
                     android:src="@drawable/ic_header_court_art" />
 
-                <!-- Cụm nút góc phải trên: Mặt trăng + Đăng xuất -->
+                <!-- Cụm nút góc phải trên: Chuông (có badge) + Đổi vai trò (⇄) + Sáng/Tối (🌙/☀️) + Đăng xuất -->
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
@@ -52,15 +52,66 @@
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
+                    <FrameLayout
+                        android:id="@+id/btnHeaderBell"
+                        android:layout_width="wrap_content"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_tag_translucent"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="10dp">
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="🔔"
+                                android:textSize="13sp" />
+
+                            <TextView
+                                android:id="@+id/tvHeaderBellBadge"
+                                android:layout_width="wrap_content"
+                                android:layout_height="16dp"
+                                android:layout_marginStart="3dp"
+                                android:background="@drawable/bg_btn_red_pill"
+                                android:gravity="center"
+                                android:minWidth="16dp"
+                                android:paddingStart="4dp"
+                                android:paddingEnd="4dp"
+                                android:text="1"
+                                android:textColor="#FFFFFF"
+                                android:textSize="9.5sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+                        </LinearLayout>
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/btnHeaderDemoSwitch"
+                        android:layout_width="34dp"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_tag_translucent"
+                        android:gravity="center"
+                        android:text="⇄"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
                     <TextView
                         android:id="@+id/btnHeaderTheme"
-                        android:layout_width="40dp"
+                        android:layout_width="34dp"
                         android:layout_height="32dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_tag_translucent"
                         android:gravity="center"
                         android:text="🌙"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <TextView
                         android:id="@+id/btnHeaderLogout"
@@ -68,11 +119,11 @@
                         android:layout_height="32dp"
                         android:background="@drawable/bg_tag_translucent"
                         android:gravity="center"
-                        android:paddingStart="14dp"
-                        android:paddingEnd="14dp"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="12dp"
                         android:text="Đăng xuất"
                         android:textColor="#FFFFFF"
-                        android:textSize="12sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -80,12 +131,12 @@
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="38dp"
                     android:orientation="vertical">
 
                     <TextView
                         android:id="@+id/tvHeaderTitle"
-                        android:layout_width="255dp"
+                        android:layout_width="270dp"
                         android:layout_height="wrap_content"
                         android:fontFamily="sans-serif-black"
                         android:lineSpacingExtra="2dp"
@@ -99,8 +150,8 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Davies Arena • Đặt sân nhanh, cọc 30% qua VietQR"
-                        android:textColor="#E6FFFFFF"
+                        android:text="Davies Arena • cọc 30% qua VietQR"
+                        android:textColor="#EBFFFFFF"
                         android:textSize="13sp" />
 
                     <TextView
@@ -120,12 +171,12 @@
                 </LinearLayout>
             </FrameLayout>
 
-            <!-- VÙNG THẺ NỘI DUNG ĐÈ LÊN HEADER (-32DP GIỐNG HỆT .pad TRONG MẪU) -->
+            <!-- VÙNG THẺ NỘI DUNG ĐÈ LÊN HEADER (-34DP GIỐNG HỆT .pad TRONG MẪU) -->
             <LinearLayout
                 android:id="@+id/containerDynamicBody"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="-32dp"
+                android:layout_marginTop="-34dp"
                 android:orientation="vertical"
                 android:paddingStart="16dp"
                 android:paddingEnd="16dp"
@@ -134,26 +185,28 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== THANH BOTTOM NAV NỔI CÓ BONG BÓNG TRÒN XANH (.u041) ==================== -->
+    <!-- ==================== THANH BOTTOM NAV LUCIAN #041 CÓ BONG BÓNG VECTOR ==================== -->
     <FrameLayout
+        android:id="@+id/layoutBottomNavWrap"
         android:layout_width="match_parent"
-        android:layout_height="96dp"
+        android:layout_height="98dp"
         android:layout_gravity="bottom"
         android:clipChildren="false"
         android:clipToPadding="false">
 
-        <!-- Lớp nền che khe hở dưới đáy để chữ cuộn không bị lộ cắt ngang dưới thanh điều hướng -->
+        <!-- Lớp nền che khe hở dưới đáy -->
         <View
+            android:id="@+id/viewBottomMask"
             android:layout_width="match_parent"
-            android:layout_height="70dp"
+            android:layout_height="72dp"
             android:layout_gravity="bottom"
             android:background="#EEF4F3" />
 
-        <!-- Thanh nền trắng bo tròn 28dp ở dưới -->
+        <!-- Thanh nền bo tròn 28dp ở dưới -->
         <View
             android:id="@+id/viewBottomBarBg"
             android:layout_width="match_parent"
-            android:layout_height="62dp"
+            android:layout_height="64dp"
             android:layout_gravity="bottom"
             android:layout_marginStart="14dp"
             android:layout_marginEnd="14dp"
@@ -161,7 +214,7 @@
             android:background="@drawable/bg_bottom_nav"
             android:elevation="8dp" />
 
-        <!-- 4 Ô Tab (3 ô cho Khách/Nhân viên, 4 ô cho Chủ sân) -->
+        <!-- 4 Ô Tab chuẩn cho cả 3 Role -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -183,29 +236,32 @@
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
-                <TextView
-                    android:id="@+id/navBubble0"
-                    android:layout_width="54dp"
-                    android:layout_height="54dp"
+                <FrameLayout
+                    android:id="@+id/navBubbleWrap0"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
                     android:layout_gravity="top|center_horizontal"
                     android:background="@drawable/bg_nav_bubble_emerald"
-                    android:elevation="6dp"
-                    android:gravity="center"
-                    android:text="⊞"
-                    android:textColor="#FFFFFF"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
+                    android:elevation="6dp">
 
-                <TextView
-                    android:id="@+id/navIcon0"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    <ImageView
+                        android:id="@+id/ivBubble0"
+                        android:layout_width="25dp"
+                        android:layout_height="25dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_nav_court"
+                        app:tint="#FFFFFF" />
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/ivIcon0"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginBottom="20dp"
-                    android:text="⊞"
-                    android:textColor="#6B7280"
-                    android:textSize="20sp"
-                    android:visibility="gone" />
+                    android:src="@drawable/ic_nav_court"
+                    android:visibility="gone"
+                    app:tint="#6B7280" />
 
                 <TextView
                     android:id="@+id/navLabel0"
@@ -228,39 +284,45 @@
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
-                <TextView
-                    android:id="@+id/navBubble1"
-                    android:layout_width="54dp"
-                    android:layout_height="54dp"
+                <FrameLayout
+                    android:id="@+id/navBubbleWrap1"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
                     android:layout_gravity="top|center_horizontal"
                     android:background="@drawable/bg_nav_bubble_emerald"
                     android:elevation="6dp"
-                    android:gravity="center"
-                    android:text="📅"
-                    android:textColor="#FFFFFF"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                    android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/navIcon1"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    <ImageView
+                        android:id="@+id/ivBubble1"
+                        android:layout_width="25dp"
+                        android:layout_height="25dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_nav_cal"
+                        app:tint="#FFFFFF" />
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/ivIcon1"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginBottom="20dp"
-                    android:text="📅"
-                    android:textColor="#6B7280"
-                    android:textSize="19sp" />
+                    android:src="@drawable/ic_nav_cal"
+                    app:tint="#6B7280" />
 
                 <TextView
                     android:id="@+id/navBadge1"
-                    android:layout_width="18dp"
+                    android:layout_width="wrap_content"
                     android:layout_height="18dp"
                     android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginStart="12dp"
                     android:layout_marginBottom="32dp"
                     android:background="@drawable/bg_btn_red_pill"
                     android:gravity="center"
+                    android:minWidth="18dp"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
                     android:text="1"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp"
@@ -273,7 +335,7 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginBottom="6dp"
-                    android:text="Lịch đặt"
+                    android:text="Lịch của tôi"
                     android:textColor="#1F2937"
                     android:textSize="11sp"
                     android:textStyle="bold"
@@ -289,32 +351,84 @@
                 android:clipChildren="false"
                 android:clipToPadding="false">
 
-                <TextView
-                    android:id="@+id/navBubble2"
-                    android:layout_width="54dp"
-                    android:layout_height="54dp"
+                <FrameLayout
+                    android:id="@+id/navBubbleWrap2"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
                     android:layout_gravity="top|center_horizontal"
                     android:background="@drawable/bg_nav_bubble_emerald"
                     android:elevation="6dp"
-                    android:gravity="center"
-                    android:text="👤"
-                    android:textColor="#FFFFFF"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
+                    android:visibility="gone">
 
-                <TextView
-                    android:id="@+id/navIcon2"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    <ImageView
+                        android:id="@+id/ivBubble2"
+                        android:layout_width="25dp"
+                        android:layout_height="25dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_nav_drink"
+                        app:tint="#FFFFFF" />
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/ivIcon2"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
                     android:layout_gravity="bottom|center_horizontal"
                     android:layout_marginBottom="20dp"
-                    android:text="👤"
-                    android:textColor="#6B7280"
-                    android:textSize="19sp" />
+                    android:src="@drawable/ic_nav_drink"
+                    app:tint="#6B7280" />
 
                 <TextView
                     android:id="@+id/navLabel2"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="6dp"
+                    android:text="Gọi nước"
+                    android:textColor="#1F2937"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </FrameLayout>
+
+            <!-- TAB 3 -->
+            <FrameLayout
+                android:id="@+id/navSlot3"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:clipChildren="false"
+                android:clipToPadding="false">
+
+                <FrameLayout
+                    android:id="@+id/navBubbleWrap3"
+                    android:layout_width="58dp"
+                    android:layout_height="58dp"
+                    android:layout_gravity="top|center_horizontal"
+                    android:background="@drawable/bg_nav_bubble_emerald"
+                    android:elevation="6dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/ivBubble3"
+                        android:layout_width="25dp"
+                        android:layout_height="25dp"
+                        android:layout_gravity="center"
+                        android:src="@drawable/ic_nav_user"
+                        app:tint="#FFFFFF" />
+                </FrameLayout>
+
+                <ImageView
+                    android:id="@+id/ivIcon3"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="20dp"
+                    android:src="@drawable/ic_nav_user"
+                    app:tint="#6B7280" />
+
+                <TextView
+                    android:id="@+id/navLabel3"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_gravity="bottom|center_horizontal"
@@ -326,54 +440,6 @@
                     android:visibility="gone" />
             </FrameLayout>
 
-            <!-- TAB 3 (Chỉ hiện ở Role Chủ sân / Admin) -->
-            <FrameLayout
-                android:id="@+id/navSlot3"
-                android:layout_width="0dp"
-                android:layout_height="match_parent"
-                android:layout_weight="1"
-                android:clipChildren="false"
-                android:clipToPadding="false"
-                android:visibility="gone">
-
-                <TextView
-                    android:id="@+id/navBubble3"
-                    android:layout_width="54dp"
-                    android:layout_height="54dp"
-                    android:layout_gravity="top|center_horizontal"
-                    android:background="@drawable/bg_nav_bubble_emerald"
-                    android:elevation="6dp"
-                    android:gravity="center"
-                    android:text="📦"
-                    android:textColor="#FFFFFF"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-
-                <TextView
-                    android:id="@+id/navIcon3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="bottom|center_horizontal"
-                    android:layout_marginBottom="20dp"
-                    android:text="📦"
-                    android:textColor="#6B7280"
-                    android:textSize="19sp" />
-
-                <TextView
-                    android:id="@+id/navLabel3"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="bottom|center_horizontal"
-                    android:layout_marginBottom="6dp"
-                    android:text="Kho"
-                    android:textColor="#1F2937"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </FrameLayout>
-
         </LinearLayout>
     </FrameLayout>
-
 </FrameLayout>

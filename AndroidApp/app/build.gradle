@@ -35,7 +35,8 @@ dependencies {
     implementation 'com.squareup.retrofit2:converter-gson:2.9.0'
     implementation 'com.squareup.okhttp3:logging-interceptor:4.12.0'
 
-    // Hiển thị ảnh sân và mã QR thanh toán cọc 30%
+    // Hiển thị ảnh sân và tạo mã VietQR chuẩn EMVCo Napas247 thật 100% (quét được bằng App Ngân hàng)
     implementation 'com.github.bumptech.glide:glide:4.16.0'
     annotationProcessor 'com.github.bumptech.glide:compiler:4.16.0'
+    implementation 'com.google.zxing:core:3.5.3'
 }

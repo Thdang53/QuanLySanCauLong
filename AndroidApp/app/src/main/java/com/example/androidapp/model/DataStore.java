@@ -1,162 +1,231 @@
 package com.example.androidapp.model;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Dữ liệu đồng bộ với 7 bảng trong SQL Server (.\SQL2025 -> BadmintonDB)
- * theo thời gian thực (Real-time system date) và tách riêng 3 tài khoản nhân viên.
+ * Kho dữ liệu dùng chung (Shared O2O State) đồng bộ 3 vai trò (Khách hàng, Nhân viên, Chủ sân)
+ * và kết nối trực tiếp với SQL Server (BadmintonDB).
  */
 public class DataStore {
-    public static ArrayList<SanCauLong> listSan = new ArrayList<>();
-    public static ArrayList<LichDatSan> listLichDat = new ArrayList<>();
-    public static ArrayList<DichVuKho> listDichVu = new ArrayList<>();
-    public static ArrayList<NhanVienUyTin> listNhanVien = new ArrayList<>();
-    public static ArrayList<ReviewItem> listReview = new ArrayList<>();
 
-    public static ArrayList<DailyRevenueRecord> listDoanhThuThang = new ArrayList<>();
-    private static final Map<String, DailyRevenueRecord> customDateMap = new HashMap<>();
+    // Chế độ giao diện Sáng / Tối dùng chung
+    public static boolean isDarkMode = false;
 
-    public static ArrayList<ShiftDaySchedule> listLichPhanCa = new ArrayList<>();
-    public static ArrayList<DonGoiDichVu> listDonDichVu = new ArrayList<>();
-    public static ArrayList<ThongBaoItem> listThongBao = new ArrayList<>();
+    // Cấu hình Tài khoản Ngân hàng nhận VietQR thật (Chủ sân có thể chỉnh trực tiếp trên App)
+    public static String bankBin = "970436"; // Vietcombank
+    public static String bankShortName = "Vietcombank";
+    public static String bankAccountNo = "1029384756";
+    public static String bankAccountName = "SAN CAU LONG DAVIES ARENA";
+
+    public static final String[][] SUPPORTED_BANKS = {
+            {"970436", "Vietcombank"},
+            {"970422", "MB Bank"},
+            {"970407", "Techcombank"},
+            {"970415", "VietinBank"},
+            {"970418", "BIDV"},
+            {"970416", "ACB"}
+    };
+
+    // Danh sách dữ liệu cốt lõi
+    public static final ArrayList<SanCauLong> listSan = new ArrayList<>();
+    public static final ArrayList<LichDatSan> listLichDat = new ArrayList<>();
+    public static final ArrayList<DichVuKho> listDichVu = new ArrayList<>();
+    public static final ArrayList<NhanVienUyTin> listNhanVien = new ArrayList<>();
+    public static final ArrayList<ReviewItem> listReview = new ArrayList<>();
+    public static final ArrayList<ShiftDaySchedule> listLichPhanCa = new ArrayList<>();
+    public static final ArrayList<DonGoiDichVu> listDonDichVu = new ArrayList<>();
+    public static final ArrayList<YeuCauGiaHan> listGiaHan = new ArrayList<>();
+    public static final ArrayList<DanhSachChoItem> listDanhSachCho = new ArrayList<>();
+    public static final ArrayList<VoucherItem> listVouchers = new ArrayList<>();
+    public static final ArrayList<HoaDonChiTiet> listTatCaHoaDon = new ArrayList<>();
+    public static final ArrayList<RoleNotification> listRoleNotes = new ArrayList<>();
+    public static final ArrayList<ChatMessage> listChatMessages = new ArrayList<>();
+    public static final ArrayList<AuditLogItem> listAuditLogs = new ArrayList<>();
+    public static final ArrayList<StockCheckRecord> listStockChecks = new ArrayList<>();
+    public static final Set<String> shiftAttendanceKeys = new HashSet<>(); // "yyyy-MM-dd|slotIdx"
+
+    // Hồ sơ Khách hàng & Điểm VIP (10 điểm / giờ chơi hoàn thành)
+    public static String currentCustomerName = "Nguyễn Minh Khang";
     public static String currentCustomerPhone = "0901234567";
-    public static String currentCustomerCode = "231A010065";
-    public static String currentCustomerClass = "VIP-2901";
-    private static int nextServiceOrderId = 102;
+    public static String currentCustomerCode = "DA-0192";
+    public static int customerVipPoints = 120; // Mặc định hạng Bạc (120đ -> giảm 5%)
+    public static final Map<String, Integer> vipPointsByPhone = new HashMap<>();
 
-    // Ngày hiện tại theo thời gian thực
-    public static int getRealTodayDay() {
-        return Calendar.getInstance().get(Calendar.DAY_OF_MONTH);
+    // Cấu hình giá theo khung giờ (Section 6.5)
+    public static final DynamicPricingConfig pricingConfig = new DynamicPricingConfig();
+
+    // Trạng thái doanh thu & ca trực hiện tại
+    public static int doanhThuCocQR = 96000;
+    public static int doanhThuTaiQuay = 240000;
+    public static int doanhThuDichVu = 85000;
+    public static boolean daKetCaHomNay = false;
+    public static long startTimeSan3 = System.currentTimeMillis() - (25 * 60) * 1000L;
+
+    private static int nextEntityId = 105;
+    private static int nextInvoiceSeq = 10;
+
+    // ==================== CÁC CLASS MÔ HÌNH NGHIỆP VỤ ====================
+
+    public static class VipTier {
+        public final String name;
+        public final int minPoints;
+        public final int discountPct;
+
+        public VipTier(String name, int minPoints, int discountPct) {
+            this.name = name;
+            this.minPoints = minPoints;
+            this.discountPct = discountPct;
+        }
     }
 
-    public static int getRealTodayMonth() {
-        return Calendar.getInstance().get(Calendar.MONTH) + 1;
+    public static final VipTier[] VIP_TIERS = {
+            new VipTier("Thành viên", 0, 0),
+            new VipTier("Bạc", 50, 5),
+            new VipTier("Vàng", 150, 10),
+            new VipTier("Kim cương", 300, 15)
+    };
+
+    public static VipTier getVipTierForPoints(int pts) {
+        VipTier cur = VIP_TIERS[0];
+        for (VipTier t : VIP_TIERS) {
+            if (pts >= t.minPoints) cur = t;
+        }
+        return cur;
     }
 
-    public static int getRealTodayYear() {
-        return Calendar.getInstance().get(Calendar.YEAR);
+    public static VipTier getNextVipTier(int pts) {
+        for (VipTier t : VIP_TIERS) {
+            if (t.minPoints > pts) return t;
+        }
+        return null;
     }
 
-    public static int getRealTodayMondayIdx() {
-        int dow = Calendar.getInstance().get(Calendar.DAY_OF_WEEK); // SUNDAY=1, MONDAY=2..SATURDAY=7
-        return (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
+    public static class DynamicPricingConfig {
+        public boolean enabled = false;
+        public int peakFrom = 17;
+        public int peakTo = 21;
+        public int peakPct = 25;
+        public int offFrom = 9;
+        public int offTo = 15;
+        public int offPct = 15;
+        public int weekendPct = 10;
     }
 
-    public static String getRealTodayDateStr() {
-        return String.format(Locale.US, "%02d/%02d/%04d",
-                getRealTodayDay(), getRealTodayMonth(), getRealTodayYear());
+    public static class VoucherItem {
+        public String code;
+        public int pct;
+        public String desc;
+        public Integer fromHour; // null = cả ngày
+        public Integer toHour;
+        public boolean active;
+        public int usedCount;
+
+        public VoucherItem(String code, int pct, String desc, Integer fromHour, Integer toHour, boolean active) {
+            this.code = code;
+            this.pct = pct;
+            this.desc = desc;
+            this.fromHour = fromHour;
+            this.toHour = toHour;
+            this.active = active;
+            this.usedCount = 0;
+        }
     }
 
-    public static String getRealTodayCodePrefix() {
-        return String.format(Locale.US, "HD-%02d%02d-",
-                getRealTodayDay(), getRealTodayMonth());
+    public static class PriceQuote {
+        public int hours;
+        public int grossFee;
+        public VipTier tier;
+        public int vipDiscount;
+        public VoucherItem appliedVoucher;
+        public int voucherDiscount;
+        public int recurringDiscount;
+        public int finalFee;
+        public int deposit30;
     }
 
-    public static class ThongBaoItem {
-        public String tieuDe;
-        public String nguoiGui;
-        public String ngayGui;
-        public String noiDungChiTiet;
-        public boolean chuaDoc;
+    public static class PlanSession {
+        public String dateIso;
+        public PriceQuote quote;
+        public boolean available;
 
-        public ThongBaoItem(String tieuDe, String nguoiGui, String ngayGui, String noiDungChiTiet, boolean chuaDoc) {
-            this.tieuDe = tieuDe;
-            this.nguoiGui = nguoiGui;
-            this.ngayGui = ngayGui;
-            this.noiDungChiTiet = noiDungChiTiet;
-            this.chuaDoc = chuaDoc;
+        public PlanSession(String dateIso, PriceQuote quote, boolean available) {
+            this.dateIso = dateIso;
+            this.quote = quote;
+            this.available = available;
+        }
+    }
+
+    public static class DanhSachChoItem {
+        public int id;
+        public int courtId;
+        public String dateIso;
+        public int fromHour;
+        public int toHour;
+        public String customerPhone;
+        public String status; // "WAIT" hoặc "FREE"
+
+        public DanhSachChoItem(int id, int courtId, String dateIso, int fromHour, int toHour, String customerPhone) {
+            this.id = id;
+            this.courtId = courtId;
+            this.dateIso = dateIso;
+            this.fromHour = fromHour;
+            this.toHour = toHour;
+            this.customerPhone = customerPhone;
+            this.status = "WAIT";
+        }
+    }
+
+    public static class YeuCauGiaHan {
+        public int id;
+        public int bookingId;
+        public int courtId;
+        public int extraMinutes; // 30 hoặc 60
+        public String status; // "WAIT", "OK", "NO"
+
+        public YeuCauGiaHan(int id, int bookingId, int courtId, int extraMinutes) {
+            this.id = id;
+            this.bookingId = bookingId;
+            this.courtId = courtId;
+            this.extraMinutes = extraMinutes;
+            this.status = "WAIT";
         }
     }
 
     public static class DonGoiDichVu {
+        public int id;
         public String maDon;
-        public int bookingId;
-        public int maSan;
+        public int courtId;
         public String tenSan;
         public String thoiGianGoi;
-        public String chiTietMon;
         public String ghiChu;
         public int tongTien;
-        public String trangThai; // "CHO_GIAO", "DA_GIAO"
-        public boolean daTraQR = false;
-        public Map<Integer, Integer> itemQuantities = new HashMap<>();
+        public String payMethod; // "BILL" hoặc "QR"
+        public String trangThai; // "WAIT" hoặc "DONE"
+        public final Map<Integer, Integer> items = new LinkedHashMap<>();
 
-        public DonGoiDichVu(String maDon, int bookingId, int maSan, String tenSan,
-                            String thoiGianGoi, String chiTietMon, String ghiChu,
-                            int tongTien, String trangThai) {
-            this(maDon, bookingId, maSan, tenSan, thoiGianGoi, chiTietMon, ghiChu, tongTien, trangThai, false);
-        }
-
-        public DonGoiDichVu(String maDon, int bookingId, int maSan, String tenSan,
-                            String thoiGianGoi, String chiTietMon, String ghiChu,
-                            int tongTien, String trangThai, boolean daTraQR) {
-            this.maDon = maDon;
-            this.bookingId = bookingId;
-            this.maSan = maSan;
+        public DonGoiDichVu(int id, int courtId, String tenSan, Map<Integer, Integer> itemsMap,
+                            int tongTien, String ghiChu, String payMethod, String trangThai) {
+            this.id = id;
+            this.maDon = "DV-" + id;
+            this.courtId = courtId;
             this.tenSan = tenSan;
-            this.thoiGianGoi = thoiGianGoi;
-            this.chiTietMon = chiTietMon;
-            this.ghiChu = ghiChu;
+            this.thoiGianGoi = nowHHmm();
+            if (itemsMap != null) this.items.putAll(itemsMap);
             this.tongTien = tongTien;
-            this.trangThai = trangThai;
-            this.daTraQR = daTraQR;
+            this.ghiChu = ghiChu != null ? ghiChu : "";
+            this.payMethod = payMethod != null ? payMethod : "BILL";
+            this.trangThai = trangThai != null ? trangThai : "WAIT";
         }
     }
-
-    public static String nextServiceOrderCode() {
-        return "DV-" + (nextServiceOrderId++);
-    }
-
-    // Doanh thu đã chốt sang Quản lý của ngày hôm nay (chỉ giữ 2 đơn thực tế khớp với SQL Server để dễ đối chiếu)
-    public static int doanhThuCocQR = 96000;
-    public static int doanhThuTaiQuay = 112000;
-    public static int doanhThuDichVu = 15000;
-
-    // Doanh thu tạm tính trong ca trực hiện tại của Nhân viên (Khi bấm Kết ca mới chuyển sang Quản lý)
-    public static int caHienTaiCocQR = 0;
-    public static int caHienTaiTaiQuay = 0;
-    public static int caHienTaiDichVu = 0;
-    public static int caHienTaiSoDon = 0;
-    public static boolean daKetCaHomNay = false;
-    public static String lichSuKetCaGanNhat = "Chưa chốt ca hôm nay";
-    public static ArrayList<HoaDonChiTiet> listHoaDonCaHienTai = new ArrayList<>();
-
-    public static int getTongDoanhThuCaHienTai() {
-        return caHienTaiCocQR + caHienTaiTaiQuay + caHienTaiDichVu;
-    }
-
-    public static int chotKetCaChuyenAdmin(String tenNhanVienKetCa, String tenCa) {
-        int totalShift = getTongDoanhThuCaHienTai();
-        if (totalShift <= 0 && listHoaDonCaHienTai.isEmpty()) {
-            return 0;
-        }
-        doanhThuCocQR += caHienTaiCocQR;
-        doanhThuTaiQuay += caHienTaiTaiQuay;
-        doanhThuDichVu += caHienTaiDichVu;
-
-        DailyRevenueRecord today = getTodayRevenueRecord();
-        today.soDonHoanThanh += caHienTaiSoDon;
-        for (int i = listHoaDonCaHienTai.size() - 1; i >= 0; i--) {
-            today.danhSachHoaDon.add(0, listHoaDonCaHienTai.get(i));
-        }
-
-        lichSuKetCaGanNhat = "Đã kết " + tenCa + " (" + tenNhanVienKetCa + ") • Đã bàn giao "
-                + String.format(Locale.US, "%,d", totalShift).replace(',', '.') + "đ sang Quản lý";
-        caHienTaiCocQR = 0;
-        caHienTaiTaiQuay = 0;
-        caHienTaiDichVu = 0;
-        caHienTaiSoDon = 0;
-        listHoaDonCaHienTai.clear();
-        daKetCaHomNay = true;
-        return totalShift;
-    }
-
-    public static long startTimeSan3 = System.currentTimeMillis() - (18 * 60 + 10) * 1000L;
-    private static int nextBookingId = 105;
 
     public static class ReviewItem {
         public int staffIndex;
@@ -167,6 +236,7 @@ public class DataStore {
         public String[] chips;
         public boolean resolved = false;
         public String adminNote = "";
+        public String adminReply = "";
 
         public ReviewItem(int staffIndex, String staffName, String customerName, int stars, String comment, String[] chips) {
             this.staffIndex = staffIndex;
@@ -174,60 +244,60 @@ public class DataStore {
             this.customerName = customerName;
             this.stars = stars;
             this.comment = comment;
-            this.chips = chips;
+            this.chips = chips != null ? chips : new String[0];
         }
     }
 
     public static class ShiftDaySchedule {
-        public String thu;          // "T2" .. "CN"
-        public String tenThuDayDu;  // "Thứ Hai" .. "Chủ Nhật"
-        public String nvCaSang;     // 06:00 - 12:00
-        public String nvCaChieu;    // 12:00 - 17:00
-        public String nvCaToi;      // 17:00 - 22:00
+        public String thu;
+        public String tenThuDayDu;
+        public int[] staffIndices; // [caSangIdx, caChieuIdx, caToiIdx]
         public String ghiChuCa;
 
-        public ShiftDaySchedule(String thu, String tenThuDayDu, String nvCaSang, String nvCaChieu, String nvCaToi, String ghiChuCa) {
+        public ShiftDaySchedule(String thu, String tenThuDayDu, int s0, int s1, int s2, String ghiChuCa) {
             this.thu = thu;
             this.tenThuDayDu = tenThuDayDu;
-            this.nvCaSang = nvCaSang;
-            this.nvCaChieu = nvCaChieu;
-            this.nvCaToi = nvCaToi;
-            this.ghiChuCa = ghiChuCa;
+            this.staffIndices = new int[]{s0, s1, s2};
+            this.ghiChuCa = ghiChuCa != null ? ghiChuCa : "";
         }
     }
 
     public static class HoaDonChiTiet {
         public String maHoaDon;
-        public String ngay;
+        public String ngayIso; // yyyy-MM-dd
+        public int courtId;
         public String tenSan;
-        public String khungGio;
+        public int gioTu;
+        public int gioDen;
         public String tenKhach;
         public String sdtKhach;
+        public boolean walkin;
+        public int staffIdx;
         public String nhanVienThu;
-        public String caTruc;
         public int tienCocQR;
         public int tienThuTaiQuay;
         public int tienDichVu;
         public String chiTietDichVu;
-        public String trangThai; // "HOAN_THANH" hoặc "DA_COC"
 
-        public HoaDonChiTiet(String maHoaDon, String ngay, String tenSan, String khungGio,
-                             String tenKhach, String sdtKhach, String nhanVienThu, String caTruc,
-                             int tienCocQR, int tienThuTaiQuay, int tienDichVu,
-                             String chiTietDichVu, String trangThai) {
+        public HoaDonChiTiet(String maHoaDon, String ngayIso, int courtId, String tenSan,
+                             int gioTu, int gioDen, String tenKhach, String sdtKhach,
+                             boolean walkin, int staffIdx, String nhanVienThu,
+                             int tienCocQR, int tienThuTaiQuay, int tienDichVu, String chiTietDichVu) {
             this.maHoaDon = maHoaDon;
-            this.ngay = ngay;
+            this.ngayIso = ngayIso;
+            this.courtId = courtId;
             this.tenSan = tenSan;
-            this.khungGio = khungGio;
+            this.gioTu = gioTu;
+            this.gioDen = gioDen;
             this.tenKhach = tenKhach;
-            this.sdtKhach = sdtKhach;
+            this.sdtKhach = sdtKhach != null ? sdtKhach : "";
+            this.walkin = walkin;
+            this.staffIdx = staffIdx;
             this.nhanVienThu = nhanVienThu;
-            this.caTruc = caTruc;
             this.tienCocQR = tienCocQR;
             this.tienThuTaiQuay = tienThuTaiQuay;
             this.tienDichVu = tienDichVu;
-            this.chiTietDichVu = chiTietDichVu;
-            this.trangThai = trangThai;
+            this.chiTietDichVu = chiTietDichVu != null ? chiTietDichVu : "";
         }
 
         public int getTongThu() {
@@ -235,44 +305,81 @@ public class DataStore {
         }
     }
 
-    public static class DailyRevenueRecord {
-        public int dayOfMonth;
-        public int month;
-        public int year;
-        public String thu;
-        public String ngayNgan;
-        public String ngayDayDu;
-        public int tienCocQR;
-        public int tienTaiQuay;
-        public int tienDichVu;
-        public int soDonHoanThanh;
-        public ArrayList<HoaDonChiTiet> danhSachHoaDon = new ArrayList<>();
+    public static class RoleNotification {
+        public int id;
+        public String targetRole; // "CUSTOMER", "STAFF", "ADMIN"
+        public String title;
+        public String message;
+        public String timeStr;
+        public boolean read;
 
-        public DailyRevenueRecord(int dayOfMonth, int month, int year, String thu,
-                                  int tienCocQR, int tienTaiQuay, int tienDichVu, int soDonHoanThanh) {
-            this.dayOfMonth = dayOfMonth;
-            this.month = month;
-            this.year = year;
-            this.thu = thu;
-            this.ngayNgan = String.format(Locale.US, "%02d/%02d", dayOfMonth, month);
-            this.ngayDayDu = String.format(Locale.US, "%02d/%02d/%04d", dayOfMonth, month, year);
-            this.tienCocQR = tienCocQR;
-            this.tienTaiQuay = tienTaiQuay;
-            this.tienDichVu = tienDichVu;
-            this.soDonHoanThanh = soDonHoanThanh;
-        }
-
-        public int getTongDoanhThu() {
-            return tienCocQR + tienTaiQuay + tienDichVu;
+        public RoleNotification(int id, String targetRole, String title, String message, String timeStr, boolean read) {
+            this.id = id;
+            this.targetRole = targetRole;
+            this.title = title;
+            this.message = message;
+            this.timeStr = timeStr;
+            this.read = read;
         }
     }
 
-    public static void initIfEmpty() {
+    public static class ChatMessage {
+        public String senderRole; // "CUSTOMER" hoặc "STAFF"
+        public String senderName;
+        public String content;
+        public String timeStr;
+        public boolean readByOther;
+
+        public ChatMessage(String senderRole, String senderName, String content, String timeStr, boolean readByOther) {
+            this.senderRole = senderRole;
+            this.senderName = senderName;
+            this.content = content;
+            this.timeStr = timeStr;
+            this.readByOther = readByOther;
+        }
+    }
+
+    public static class AuditLogItem {
+        public String timeStr;
+        public String who;
+        public String roleLabel;
+        public String action;
+        public String detail;
+
+        public AuditLogItem(String timeStr, String who, String roleLabel, String action, String detail) {
+            this.timeStr = timeStr;
+            this.who = who;
+            this.roleLabel = roleLabel;
+            this.action = action;
+            this.detail = detail;
+        }
+    }
+
+    public static class StockCheckRecord {
+        public String timeStr;
+        public String staffName;
+        public final ArrayList<String[]> deltas = new ArrayList<>();
+    }
+
+    public static final String[] DAYS_SHORT = {"T2", "T3", "T4", "T5", "T6", "T7", "CN"};
+    public static final String[] DAYS_FULL = {"Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"};
+    public static final String[][] SHIFT_SLOTS = {
+            {"Ca Sáng", "06:00–12:00"},
+            {"Ca Chiều", "12:00–17:00"},
+            {"Ca Tối", "17:00–22:00"}
+    };
+
+    // ==================== KHỞI TẠO DỮ LIỆU MẪU CHUẨN ====================
+
+    public static synchronized void initIfEmpty() {
         if (!listSan.isEmpty()) return;
 
-        String todayStr = getRealTodayDateStr();
+        String today = getRealTodayIso();
+        vipPointsByPhone.put("0901234567", 120);
+        vipPointsByPhone.put("0912345678", 60);
+        vipPointsByPhone.put("0987654321", 160);
 
-        // 1. Bảng SAN_CAU_LONG: 6 sân cầu lông khớp với SQL Server
+        // 1. 6 sân chuẩn (Trống, Đã đặt cọc, Đang chơi, Bảo trì)
         listSan.add(new SanCauLong(1, "Sân 1", "Ánh sáng chuẩn thi đấu quốc tế", 80000, 4.9, "TRONG"));
         listSan.add(new SanCauLong(2, "Sân 2", "Gần quầy nước, thoáng mát", 80000, 4.8, "DA_DAT"));
         listSan.add(new SanCauLong(3, "Sân 3", "Thảm mới chống trượt cao cấp", 80000, 5.0, "DANG_CHOI"));
@@ -280,181 +387,375 @@ public class DataStore {
         listSan.add(new SanCauLong(5, "Sân 5", "Hệ thống đèn LED chống chói", 80000, 4.8, "TRONG"));
         listSan.add(new SanCauLong(6, "Sân 6", "Đang bảo trì thay lưới & thảm", 80000, 4.6, "BAO_TRI"));
 
-        // 2. Bảng DAT_SAN: 4 đơn mẫu theo đúng ngày thực tế hôm nay khớp với SQL Server để test đủ mọi chức năng
-        listLichDat.add(new LichDatSan(1, 2, "Sân 2", "Nguyễn Minh Khang", "0901234567",
-                "19:00", todayStr + " • 19:00 - 21:00 (2 giờ)", 160000, 48000, 0, "DA_COC", "Nguyễn Văn Hùng", false));
+        // 2. Kho dịch vụ (kèm danh mục drink / gear & số lượng đã bán)
+        listDichVu.add(new DichVuKho(1, "Nước suối Aquafina", 10000, "Chai", 50, "💧", "drink", 34));
+        listDichVu.add(new DichVuKho(2, "Nước chanh muối Revive", 15000, "Chai", 40, "🍋", "drink", 21));
+        listDichVu.add(new DichVuKho(3, "Quả cầu lông Hải Yến", 20000, "Quả", 100, "🏸", "gear", 15));
+        listDichVu.add(new DichVuKho(4, "Thuê vợt Yonex", 30000, "Cây", 15, "🎾", "gear", 9));
 
-        LichDatSan playingSan3 = new LichDatSan(2, 3, "Sân 3", "Trần Quốc Bảo", "0987654321",
-                "17:00", todayStr + " • 17:00 - 19:00 (2 giờ)", 160000, 48000, 20000, "DANG_CHOI", "Nguyễn Văn Hùng", false);
-        playingSan3.setStartTimeMillis(startTimeSan3);
-        playingSan3.setChiTietDichVu("2× Nước suối Aquafina");
-        listLichDat.add(playingSan3);
-
-        LichDatSan completedSan4 = new LichDatSan(3, 4, "Sân 4", "Nguyễn Minh Khang", "0901234567",
-                "08:00", todayStr + " • 08:00 - 10:00 (2 giờ)", 160000, 48000, 15000, "HOAN_THANH", "Nguyễn Văn Hùng", false);
-        completedSan4.setChiTietDichVu("1× Nước chanh muối Revive");
-        listLichDat.add(completedSan4);
-
-        listLichDat.add(new LichDatSan(4, 1, "Sân 1", "Lê Tuấn Kiệt", "0912345678",
-                "20:00", todayStr + " • 20:00 - 22:00 (2 giờ)", 160000, 48000, 0, "CHO_DUYET", "Nguyễn Văn Hùng", false));
-
-        // 3. Bảng DICH_VU: 4 mặt hàng nước uống & phụ kiện cầu lông trong kho
-        listDichVu.add(new DichVuKho(1, "Nước suối Aquafina", 10000, "Chai", 50, "💧"));
-        listDichVu.add(new DichVuKho(2, "Nước chanh muối Revive", 15000, "Chai", 40, "🍋"));
-        listDichVu.add(new DichVuKho(3, "Quả cầu lông Hải Yến", 20000, "Quả", 100, "🏸"));
-        listDichVu.add(new DichVuKho(4, "Thuê vợt Yonex", 30000, "Cây", 15, "🎾"));
-
-        // 4. Bảng DANH_GIA_NHAN_VIEN: 3 nhân viên với 3 tài khoản riêng (hungnv, maitran, namle)
-        listNhanVien.add(new NhanVienUyTin(1, "Nguyễn Văn Hùng", "Ca Sáng (06:00 - 12:00)", 98, 20,
+        // 3. 3 Nhân viên
+        listNhanVien.add(new NhanVienUyTin(1, "Nguyễn Văn Hùng", "Ca Sáng (06:00–12:00)", 98, 20,
                 "Anh Hùng hỗ trợ rất nhiệt tình, sân sạch.", 5));
-        listNhanVien.add(new NhanVienUyTin(2, "Trần Thị Mai", "Ca Chiều (12:00 - 17:00)", 72, 15,
+        listNhanVien.add(new NhanVienUyTin(2, "Trần Thị Mai", "Ca Chiều (12:00–17:00)", 72, 15,
                 "Chị Mai vui vẻ, dễ thương.", 5));
-        listNhanVien.add(new NhanVienUyTin(3, "Lê Hoàng Nam", "Ca Tối (17:00 - 22:00)", 42, 10,
+        listNhanVien.add(new NhanVienUyTin(3, "Lê Hoàng Nam", "Ca Tối (17:00–22:00)", 42, 10,
                 "Nhân viên làm thủ tục chậm, phải chờ 15 phút.", 2));
 
-        // 5. Danh sách đánh giá mẫu gọn gàng để test Xếp hạng & Xử lý khiếu nại
-        listReview.add(new ReviewItem(0, "Nguyễn Văn Hùng", "Nguyễn Minh Khang", 5,
+        // 4. Lịch đặt mẫu hôm nay khớp với Davies Arena (1).html
+        LichDatSan b1 = new LichDatSan(1, 2, "Sân 2", "Nguyễn Minh Khang", "0901234567",
+                today, 19, 21, 160000, 48000, "DA_COC", "Nguyễn Văn Hùng");
+        listLichDat.add(b1);
+
+        LichDatSan b2 = new LichDatSan(2, 3, "Sân 3", "Nguyễn Minh Khang", "0901234567",
+                today, 17, 19, 160000, 48000, "DANG_CHOI", "Nguyễn Văn Hùng");
+        b2.setStartTimeMillis(startTimeSan3);
+        b2.addServiceItem(listDichVu.get(0), 2, true); // 2× Aquafina
+        listLichDat.add(b2);
+
+        LichDatSan b3 = new LichDatSan(3, 4, "Sân 4", "Nguyễn Minh Khang", "0901234567",
+                today, 8, 10, 160000, 48000, "HOAN_THANH", "Nguyễn Văn Hùng");
+        b3.addServiceItem(listDichVu.get(1), 1, true); // 1× Revive
+        listLichDat.add(b3);
+
+        LichDatSan b4 = new LichDatSan(4, 1, "Sân 1", "Lê Tuấn Kiệt", "0912345678",
+                today, 20, 22, 160000, 48000, "CHO_DUYET", "Nguyễn Văn Hùng");
+        listLichDat.add(b4);
+
+        // 5. Đánh giá khách hàng mẫu
+        listReview.add(new ReviewItem(0, "Nguyễn Văn Hùng", "Minh Anh", 5,
                 "Anh Hùng hỗ trợ rất nhiệt tình, sân sạch.",
                 new String[]{"Phục vụ nhiệt tình", "Check-in nhanh"}));
-        listReview.add(new ReviewItem(1, "Trần Thị Mai", "Trần Quốc Bảo", 5,
+        listReview.add(new ReviewItem(1, "Trần Thị Mai", "Quốc Bảo", 5,
                 "Chị Mai vui vẻ, dễ thương.",
-                new String[]{"Giao nước nhanh"}));
-        listReview.add(new ReviewItem(2, "Lê Hoàng Nam", "Lê Tuấn Kiệt", 2,
+                new String[]{"Thái độ thân thiện"}));
+        listReview.add(new ReviewItem(2, "Lê Hoàng Nam", "Thu Hà", 2,
                 "Nhân viên làm thủ tục chậm, phải chờ 15 phút.",
-                new String[]{"Làm thủ tục lâu"}));
+                new String[]{}));
+        listReview.add(new ReviewItem(0, "Nguyễn Văn Hùng", "Đức Thịnh", 4,
+                "Mọi thứ ổn, sẽ quay lại.",
+                new String[]{"Sân sạch đẹp"}));
 
-        // 6. Khởi tạo lịch phân ca nhân viên 7 ngày trong tuần
-        initShiftSchedules();
+        // 6. Lịch phân ca 7 ngày trong tuần (T2..CN)
+        for (int d = 0; d < 7; d++) {
+            listLichPhanCa.add(new ShiftDaySchedule(
+                    DAYS_SHORT[d], DAYS_FULL[d], d % 3, (d + 1) % 3, (d + 2) % 3, ""));
+        }
 
-        // 7. Khởi tạo dữ liệu doanh thu theo thời gian thực
-        initFullMonthRevenue();
+        // 7. Đơn gọi nước đang chờ giao mẫu (giống orders trong HTML)
+        Map<Integer, Integer> sampleDrinkMap = new LinkedHashMap<>();
+        sampleDrinkMap.put(3, 2); // 2× Quả cầu lông Hải Yến
+        listDonDichVu.add(new DonGoiDichVu(90, 3, "Sân 3", sampleDrinkMap, 40000, "Giao gấp", "BILL", "WAIT"));
 
-        // 8. Ca hiện tại bắt đầu gọn từ 0đ để nhân viên trực tiếp thao tác (Duyệt cọc / Thu tiền / Bán nước -> Kết ca)
-        listHoaDonCaHienTai.clear();
+        // 8. Mã khuyến mãi (DAVIES10, TRUA20, CHAOBAN)
+        listVouchers.add(new VoucherItem("DAVIES10", 10, "Giảm 10% tiền sân", null, null, true));
+        listVouchers.add(new VoucherItem("TRUA20", 20, "Giảm 20% giờ trưa 11–14h", 11, 14, true));
+        listVouchers.add(new VoucherItem("CHAOBAN", 15, "Giảm 15% cho khách mới", null, null, false));
 
-        // 9. Đơn gọi nước mẫu của Sân 3 đang chơi
-        listDonDichVu.clear();
-        DonGoiDichVu sampleOrd = new DonGoiDichVu(
-                "DV-101", 2, 3, "Sân 3", "17:15",
-                "2× Nước suối Aquafina",
-                "",
-                20000, "DA_GIAO"
-        );
-        sampleOrd.itemQuantities.put(1, 2);
-        listDonDichVu.add(sampleOrd);
+        // 9. Hóa đơn 7 ngày gần nhất (bao gồm cả đơn thường và khách vãng lai để test báo cáo & bộ lọc)
+        seedSampleInvoices(today);
 
-        listThongBao.clear();
+        // 10. Thông báo mẫu & Tin nhắn chat khởi đầu & Nhật ký
+        listRoleNotes.add(new RoleNotification(nextId(), "CUSTOMER",
+                "Chào mừng bạn đến Davies Arena",
+                "Hạng Bạc giảm 5% tiền sân. Nhập mã DAVIES10 để giảm thêm 10%.",
+                "08:00", false));
+        listChatMessages.add(new ChatMessage("STAFF", "Quầy lễ tân Davies Arena",
+                "Xin chào! Bạn cần hỗ trợ đổi giờ đặt, hỏi giá sân hay kiểm tra đồ bỏ quên cứ nhắn tại đây nhé.",
+                "08:05", true));
+        listAuditLogs.add(new AuditLogItem(nowFullStr(), "Chủ sân / Quản lý", "Chủ sân",
+                "Khởi tạo hệ thống", "Tạo 6 sân chuẩn, giá gốc 80.000đ/giờ"));
     }
 
-    private static void initShiftSchedules() {
-        listLichPhanCa.clear();
-        listLichPhanCa.add(new ShiftDaySchedule("T2", "Thứ Hai", "Nguyễn Văn Hùng", "Trần Thị Mai", "Lê Hoàng Nam", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("T3", "Thứ Ba", "Nguyễn Văn Hùng", "Trần Thị Mai", "Lê Hoàng Nam", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("T4", "Thứ Tư", "Trần Thị Mai", "Nguyễn Văn Hùng", "Lê Hoàng Nam", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("T5", "Thứ Năm", "Nguyễn Văn Hùng", "Lê Hoàng Nam", "Trần Thị Mai", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("T6", "Thứ Sáu", "Nguyễn Văn Hùng", "Trần Thị Mai", "Lê Hoàng Nam", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("T7", "Thứ Bảy", "Trần Thị Mai", "Nguyễn Văn Hùng", "Lê Hoàng Nam", ""));
-        listLichPhanCa.add(new ShiftDaySchedule("CN", "Chủ Nhật", "Nguyễn Văn Hùng", "Trần Thị Mai", "Lê Hoàng Nam", ""));
+    private static void seedSampleInvoices(String todayIso) {
+        String[] custNames = {"Nguyễn Minh Khang", "Lê Thu Hà", "Phạm Đức Thịnh", "Vũ Minh Anh", "Đỗ Gia Huy"};
+        String[] walkinNames = {"Anh Tuấn", "Chị Lan", "Bạn Hải"};
+        int seq = 1;
+
+        // 2 hóa đơn hôm nay
+        listTatCaHoaDon.add(new HoaDonChiTiet(
+                String.format(Locale.US, "HD%04d", seq++), todayIso, 4, "Sân 4", 8, 10,
+                "Nguyễn Minh Khang", "0901234567", false, 0, "Nguyễn Văn Hùng",
+                48000, 112000, 15000, "1× Nước chanh muối Revive"));
+        listTatCaHoaDon.add(new HoaDonChiTiet(
+                String.format(Locale.US, "HD%04d", seq++), todayIso, 1, "Sân 1", 17, 19,
+                "Lê Thu Hà", "0912345678", false, 1, "Trần Thị Mai",
+                48000, 128000, 70000, "2× Nước suối, 1× Cầu Hải Yến, 1× Thuê vợt"));
+
+        // Các ngày trước đó trong 7 ngày để biểu đồ cột & bản đồ nhiệt phong phú
+        for (int back = 1; back <= 6; back++) {
+            String dIso = addDaysIso(todayIso, -back);
+            int count = 3 + (back % 2);
+            for (int k = 0; k < count; k++) {
+                int h = 2;
+                int from = 7 + k * 3;
+                int fee = h * 80000;
+                boolean isWalk = ((seq % 4) == 0);
+                int coc = isWalk ? 0 : Math.round(fee * 0.3f);
+                int counter = fee - coc;
+                int svc = new int[]{0, 15000, 30000, 45000}[(back + k) % 4];
+                int cId = 1 + ((back + k) % 5);
+                int stf = (back + k) % 3;
+                String cName = isWalk ? walkinNames[seq % walkinNames.length] : custNames[(back + k) % custNames.length];
+                String cPhone = isWalk ? ("0912000" + (100 + seq)) : "0987654321";
+
+                listTatCaHoaDon.add(new HoaDonChiTiet(
+                        String.format(Locale.US, "HD%04d", seq++), dIso, cId, "Sân " + cId,
+                        from, from + h, cName, cPhone, isWalk, stf, listNhanVien.get(stf).getHoTen(),
+                        coc, counter, svc, svc > 0 ? "Nước uống & cầu lông" : "Không gọi dịch vụ"));
+            }
+        }
+        nextInvoiceSeq = seq;
     }
 
-    private static String getThuLabelForDate(int day, int month, int year) {
-        Calendar c = Calendar.getInstance();
-        c.set(year, month - 1, day, 0, 0, 0);
-        int dow = c.get(Calendar.DAY_OF_WEEK);
-        switch (dow) {
-            case Calendar.MONDAY: return "T2";
-            case Calendar.TUESDAY: return "T3";
-            case Calendar.WEDNESDAY: return "T4";
-            case Calendar.THURSDAY: return "T5";
-            case Calendar.FRIDAY: return "T6";
-            case Calendar.SATURDAY: return "T7";
-            default: return "CN";
+    // ==================== CÔNG THỨC TÍNH GIÁ, TRÙNG GIỜ & HẠNG VIP ====================
+
+    public static int nextId() {
+        return nextEntityId++;
+    }
+
+    public static String nextInvoiceCode() {
+        return String.format(Locale.US, "HD%04d", nextInvoiceSeq++);
+    }
+
+    public static SanCauLong findCourtById(int id) {
+        for (SanCauLong c : listSan) {
+            if (c.getId() == id) return c;
+        }
+        return listSan.isEmpty() ? null : listSan.get(0);
+    }
+
+    public static DichVuKho findServiceById(int id) {
+        for (DichVuKho d : listDichVu) {
+            if (d.getId() == id) return d;
+        }
+        return null;
+    }
+
+    public static LichDatSan findBookingById(int id) {
+        for (LichDatSan b : listLichDat) {
+            if (b.getId() == id) return b;
+        }
+        return null;
+    }
+
+    public static int getHourPrice(SanCauLong court, String dateIso, int hour) {
+        if (court == null) return 80000;
+        double p = court.getGiaMoiGio();
+        if (pricingConfig.enabled) {
+            double pctDelta = 0;
+            if (hour >= pricingConfig.peakFrom && hour < pricingConfig.peakTo) {
+                pctDelta += pricingConfig.peakPct;
+            }
+            if (hour >= pricingConfig.offFrom && hour < pricingConfig.offTo) {
+                pctDelta -= pricingConfig.offPct;
+            }
+            if (getMondayDayIndex(dateIso) >= 5) { // T7, CN
+                pctDelta += pricingConfig.weekendPct;
+            }
+            p = p * (1.0 + pctDelta / 100.0);
+        }
+        return (int) (Math.round(p / 1000.0) * 1000L);
+    }
+
+    public static boolean isHourBusy(int courtId, String dateIso, int hour, int ignoreBookingId) {
+        for (LichDatSan b : listLichDat) {
+            if (b.getId() == ignoreBookingId) continue;
+            if (b.getMaSan() != courtId) continue;
+            if (!dateIso.equals(b.getNgayIso())) continue;
+            String st = b.getTrangThai();
+            if ("DA_HUY".equals(st) || "MAT_COC".equals(st)) continue;
+            if (hour >= b.getGioTu() && hour < b.getEndHourOccupied()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static PriceQuote calculateQuote(int courtId, String dateIso, int fromHour, int toHour,
+                                            String voucherCode, boolean recurring) {
+        SanCauLong court = findCourtById(courtId);
+        PriceQuote q = new PriceQuote();
+        q.hours = Math.max(0, toHour - fromHour);
+        int gross = 0;
+        for (int h = fromHour; h < toHour; h++) {
+            gross += getHourPrice(court, dateIso, h);
+        }
+        q.grossFee = gross;
+        q.tier = getVipTierForPoints(customerVipPoints);
+        q.vipDiscount = Math.round(gross * q.tier.discountPct / 100f);
+        q.recurringDiscount = recurring ? Math.round(gross * 0.10f) : 0;
+
+        if (voucherCode != null && !voucherCode.trim().isEmpty()) {
+            String clean = voucherCode.trim().toUpperCase(Locale.US);
+            for (VoucherItem v : listVouchers) {
+                if (v.active && v.code.equalsIgnoreCase(clean)) {
+                    boolean timeValid = (v.fromHour == null || v.toHour == null)
+                            || (fromHour >= v.fromHour && toHour <= v.toHour);
+                    if (timeValid) {
+                        q.appliedVoucher = v;
+                        q.voucherDiscount = Math.round(gross * v.pct / 100f);
+                    }
+                    break;
+                }
+            }
+        }
+
+        q.finalFee = Math.max(0, gross - q.vipDiscount - q.voucherDiscount - q.recurringDiscount);
+        q.deposit30 = Math.round(q.finalFee * 0.30f);
+        return q;
+    }
+
+    public static ArrayList<PlanSession> buildPlanSessions(int courtId, String startDateIso,
+                                                           int fromHour, int toHour,
+                                                           String voucherCode, boolean recurring, int weeks) {
+        int count = recurring ? Math.max(2, weeks) : 1;
+        ArrayList<PlanSession> list = new ArrayList<>();
+        for (int k = 0; k < count; k++) {
+            String dIso = addDaysIso(startDateIso, 7 * k);
+            boolean conflict = (toHour <= fromHour);
+            for (int h = fromHour; h < toHour; h++) {
+                if (isHourBusy(courtId, dIso, h, -1)) {
+                    conflict = true;
+                    break;
+                }
+            }
+            PriceQuote quote = calculateQuote(courtId, dIso, fromHour, toHour, voucherCode, recurring);
+            list.add(new PlanSession(dIso, quote, !conflict));
+        }
+        return list;
+    }
+
+    /**
+     * Quyền riêng tư đơn đặt sân cho Khách hàng (Section 12.4):
+     * Khách vãng lai chỉ hiển thị trong lịch của khách nếu SĐT trùng với SĐT tài khoản đang đăng nhập.
+     */
+    public static boolean belongsToCurrentCustomer(LichDatSan b) {
+        if (!b.isLaKhachVangLai()) {
+            return b.getSoDienThoai() == null
+                    || b.getSoDienThoai().equals(currentCustomerPhone)
+                    || b.getTenKhach().equalsIgnoreCase(currentCustomerName);
+        }
+        return b.getSoDienThoai() != null && b.getSoDienThoai().equals(currentCustomerPhone);
+    }
+
+    public static int getNowPlayableHour() {
+        int h = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+        return Math.min(21, Math.max(6, h));
+    }
+
+    public static int getMaxConsecutiveWalkInHours(int courtId) {
+        String today = getRealTodayIso();
+        int h0 = getNowPlayableHour();
+        int k = 0;
+        while (k < 4 && (h0 + k) < 22 && !isHourBusy(courtId, today, h0 + k, -1)) {
+            k++;
+        }
+        return k;
+    }
+
+    // ==================== TIỆN ÍCH THÔNG BÁO, NHẬT KÝ & NGÀY THÁNG ====================
+
+    public static int countUnreadNotes(String role) {
+        int c = 0;
+        for (RoleNotification n : listRoleNotes) {
+            if (role.equalsIgnoreCase(n.targetRole) && !n.read) c++;
+        }
+        return c;
+    }
+
+    public static int countUnreadChatFor(String receiverRole) {
+        int c = 0;
+        for (ChatMessage m : listChatMessages) {
+            if (!m.senderRole.equalsIgnoreCase(receiverRole) && !m.readByOther) c++;
+        }
+        return c;
+    }
+
+    public static void pushNotification(String targetRole, String title, String message) {
+        listRoleNotes.add(0, new RoleNotification(nextId(), targetRole, title, message, nowHHmm(), false));
+    }
+
+    public static void addAuditLog(SqlServerHelper sql, String who, String roleLabel, String action, String detail) {
+        String ts = nowFullStr();
+        listAuditLogs.add(0, new AuditLogItem(ts, who, roleLabel, action, detail));
+        if (sql != null) {
+            sql.logAuditAsync(ts, who, roleLabel, action, detail);
         }
     }
 
-    private static void initFullMonthRevenue() {
-        listDoanhThuThang.clear();
-
-        int realDay = getRealTodayDay();
-        int realMonth = getRealTodayMonth();
-        int realYear = getRealTodayYear();
-        Calendar cal = Calendar.getInstance();
-        int maxDaysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
-
-        for (int day = 1; day <= maxDaysInMonth; day++) {
-            String thu = getThuLabelForDate(day, realMonth, realYear);
-            String dateStr = String.format(Locale.US, "%02d/%02d/%04d", day, realMonth, realYear);
-            String codePrefix = String.format(Locale.US, "HD-%02d%02d-", day, realMonth);
-
-            if (day == realDay) {
-                // Ngày hôm nay theo thời gian thực: khớp 100% với 2 đơn đã thanh toán trong SQL Server
-                DailyRevenueRecord todayRec = new DailyRevenueRecord(day, realMonth, realYear, thu,
-                        doanhThuCocQR, doanhThuTaiQuay, doanhThuDichVu, 1);
-                todayRec.danhSachHoaDon.add(new HoaDonChiTiet(codePrefix + "01", dateStr, "Sân 4", "08:00 - 10:00 (2 giờ)",
-                        "Nguyễn Minh Khang", "0901234567", "Nguyễn Văn Hùng", "Ca Sáng",
-                        48000, 112000, 15000, "1× Nước chanh muối Revive", "HOAN_THANH"));
-                todayRec.danhSachHoaDon.add(new HoaDonChiTiet(codePrefix + "02", dateStr, "Sân 2", "19:00 - 21:00 (2 giờ)",
-                        "Nguyễn Minh Khang", "0901234567", "Trần Thị Mai", "Ca Chiều",
-                        48000, 0, 0, "Đã cọc 30% qua VietQR", "DA_COC"));
-                listDoanhThuThang.add(todayRec);
-            } else if (day < realDay && day >= realDay - 6) {
-                // Các ngày gần đây trong tuần để biểu đồ 7 ngày có cột so sánh gọn gàng
-                int coc = 96000;
-                int quay = 224000;
-                int dv = (day % 2 == 0) ? 45000 : 30000;
-                DailyRevenueRecord rec = new DailyRevenueRecord(day, realMonth, realYear, thu, coc, quay, dv, 2);
-                rec.danhSachHoaDon.add(new HoaDonChiTiet(codePrefix + "01", dateStr, "Sân 1", "08:00 - 10:00 (2 giờ)",
-                        "Nguyễn Minh Khang", "0901234567", "Nguyễn Văn Hùng", "Ca Sáng",
-                        48000, 112000, dv, "2× Nước suối Aquafina", "HOAN_THANH"));
-                rec.danhSachHoaDon.add(new HoaDonChiTiet(codePrefix + "02", dateStr, "Sân 3", "18:00 - 20:00 (2 giờ)",
-                        "Trần Quốc Bảo", "0987654321", "Trần Thị Mai", "Ca Chiều",
-                        48000, 112000, 0, "Không gọi dịch vụ", "HOAN_THANH"));
-                listDoanhThuThang.add(rec);
-            } else {
-                // Các ngày khác trong tháng để trống 0đ (không nhồi dữ liệu giả cũ)
-                DailyRevenueRecord emptyRec = new DailyRevenueRecord(day, realMonth, realYear, thu, 0, 0, 0, 0);
-                listDoanhThuThang.add(emptyRec);
+    public static void checkLowStockAndNotifyAdmin() {
+        for (DichVuKho x : listDichVu) {
+            if (x.getSoLuongTon() < 20 && !x.isDaCanhBaoSapHet()) {
+                x.setDaCanhBaoSapHet(true);
+                pushNotification("ADMIN", "Sắp hết hàng trong kho",
+                        x.getTenMon() + " chỉ còn tồn " + x.getSoLuongTon() + " " + x.getDonVi());
             }
         }
     }
 
-    public static DailyRevenueRecord getRevenueRecordForDate(int day, int month, int year) {
-        initIfEmpty();
-        int realDay = getRealTodayDay();
-        int realMonth = getRealTodayMonth();
-        int realYear = getRealTodayYear();
-
-        if (realDay >= 1 && realDay <= listDoanhThuThang.size()) {
-            DailyRevenueRecord todayRec = listDoanhThuThang.get(realDay - 1);
-            todayRec.tienCocQR = doanhThuCocQR;
-            todayRec.tienTaiQuay = doanhThuTaiQuay;
-            todayRec.tienDichVu = doanhThuDichVu;
+    public static void checkWaitlistOnCancel(int courtId, String dateIso) {
+        for (DanhSachChoItem w : listDanhSachCho) {
+            if ("WAIT".equals(w.status) && w.courtId == courtId && dateIso.equals(w.dateIso)) {
+                boolean allFree = true;
+                for (int h = w.fromHour; h < w.toHour; h++) {
+                    if (isHourBusy(w.courtId, w.dateIso, h, -1)) {
+                        allFree = false;
+                        break;
+                    }
+                }
+                if (allFree) {
+                    w.status = "FREE";
+                    pushNotification("CUSTOMER", "Sân đã có chỗ trống!",
+                            String.format(Locale.US, "Sân %d • %02d:00-%02d:00 ngày %s đã trống. Đặt ngay!",
+                                    w.courtId, w.fromHour, w.toHour, formatIsoToVN(w.dateIso)));
+                }
+            }
         }
-
-        if (month == realMonth && year == realYear && day >= 1 && day <= listDoanhThuThang.size()) {
-            return listDoanhThuThang.get(day - 1);
-        }
-
-        String key = String.format(Locale.US, "%02d/%02d/%04d", day, month, year);
-        if (customDateMap.containsKey(key)) {
-            return customDateMap.get(key);
-        }
-
-        String thu = getThuLabelForDate(day, month, year);
-        DailyRevenueRecord custom = new DailyRevenueRecord(day, month, year, thu, 0, 0, 0, 0);
-        customDateMap.put(key, custom);
-        return custom;
     }
 
-    public static DailyRevenueRecord getTodayRevenueRecord() {
-        return getRevenueRecordForDate(getRealTodayDay(), getRealTodayMonth(), getRealTodayYear());
+    public static String getRealTodayIso() {
+        Calendar c = Calendar.getInstance();
+        return String.format(Locale.US, "%04d-%02d-%02d",
+                c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
     }
 
-    public static int nextId() {
-        return nextBookingId++;
+    public static String addDaysIso(String dateIso, int deltaDays) {
+        try {
+            String[] p = dateIso.split("-");
+            Calendar c = Calendar.getInstance();
+            c.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]), 12, 0, 0);
+            c.add(Calendar.DAY_OF_MONTH, deltaDays);
+            return String.format(Locale.US, "%04d-%02d-%02d",
+                    c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH));
+        } catch (Exception e) {
+            return getRealTodayIso();
+        }
     }
 
-    public static int getTongDoanhThu() {
-        return doanhThuCocQR + doanhThuTaiQuay + doanhThuDichVu;
+    public static int getMondayDayIndex(String dateIso) {
+        try {
+            String[] p = dateIso.split("-");
+            Calendar c = Calendar.getInstance();
+            c.set(Integer.parseInt(p[0]), Integer.parseInt(p[1]) - 1, Integer.parseInt(p[2]), 12, 0, 0);
+            int dow = c.get(Calendar.DAY_OF_WEEK); // SUNDAY=1, MONDAY=2..SATURDAY=7
+            return (dow == Calendar.SUNDAY) ? 6 : (dow - Calendar.MONDAY);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    public static String formatIsoToVN(String dateIso) {
+        if (dateIso == null || !dateIso.contains("-")) return dateIso != null ? dateIso : "";
+        String[] p = dateIso.split("-");
+        if (p.length < 3) return dateIso;
+        return p[2] + "/" + p[1] + "/" + p[0];
+    }
+
+    public static String nowHHmm() {
+        return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+    }
+
+    public static String nowFullStr() {
+        return new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(new Date());
     }
 }
