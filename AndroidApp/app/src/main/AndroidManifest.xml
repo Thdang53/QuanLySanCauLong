@@ -24,32 +24,15 @@
             </intent-filter>
         </activity>
 
-        <!-- Giao diện Hệ thống Quản lý Sân Cầu Lông Davies Arena (3 tab) -->
+        <!-- Giao diện Hệ thống Quản lý Sân Cầu Lông Davies Arena -->
         <activity
             android:name=".DaviesArenaActivity"
             android:label="Davies Arena"
             android:exported="true" />
 
-        <!-- Màn hình bài tập cũ -->
-        <activity
-            android:name=".MainActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".ReceiveActivity"
-            android:exported="false" />
-
-        <!-- Các màn hình bài tập trước vẫn giữ nguyên -->
-        <activity
-            android:name=".SplashActivity"
-            android:exported="false" />
-
+        <!-- Màn hình Đăng ký tài khoản -->
         <activity
             android:name=".RegisterActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".AccountInfoActivity"
             android:exported="false" />
 
     </application>
