@@ -7,6 +7,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -753,6 +754,171 @@ public class DataStore {
 
     public static String nowHHmm() {
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
+    }
+
+    public static synchronized void applyServerSyncLines(List<String> lines) {
+        if (lines == null || lines.isEmpty()) return;
+        initIfEmpty();
+
+        ArrayList<SanCauLong> sqlCourts = new ArrayList<>();
+        ArrayList<DichVuKho> sqlServices = new ArrayList<>();
+        ArrayList<LichDatSan> sqlBookings = new ArrayList<>();
+        ArrayList<HoaDonChiTiet> sqlInvoices = new ArrayList<>();
+        ArrayList<VoucherItem> sqlVouchers = new ArrayList<>();
+        ArrayList<AuditLogItem> sqlAudits = new ArrayList<>();
+        Set<String> sqlInvCodes = new HashSet<>();
+
+        int maxBookingId = nextEntityId;
+        int maxInvSeq = nextInvoiceSeq;
+
+        for (String line : lines) {
+            if (line == null || line.isEmpty() || "OK|SYNC".equals(line)) continue;
+            String[] p = line.split("\\|", -1);
+            String tag = p[0];
+            try {
+                if ("COURT".equals(tag) && p.length >= 6) {
+                    int id = Integer.parseInt(p[1].trim());
+                    SanCauLong old = findCourtById(id);
+                    double rating = (old != null && old.getId() == id) ? old.getDiemSao() : 4.8;
+                    sqlCourts.add(new SanCauLong(id, p[2].trim(), p[3].trim(),
+                            Integer.parseInt(p[4].trim()), rating, p[5].trim()));
+                } else if ("SERVICE".equals(tag) && p.length >= 7) {
+                    int id = Integer.parseInt(p[1].trim());
+                    DichVuKho old = findServiceById(id);
+                    String emoji = old != null ? old.getBieuTuong() : ("drink".equalsIgnoreCase(p[6].trim()) ? "🥤" : "🏸");
+                    int sold = old != null ? old.getSoLuongDaBan() : 0;
+                    sqlServices.add(new DichVuKho(id, p[2].trim(), Integer.parseInt(p[3].trim()),
+                            p[4].trim(), Integer.parseInt(p[5].trim()), emoji, p[6].trim(), sold));
+                } else if ("BOOKING".equals(tag) && p.length >= 16) {
+                    int id = Integer.parseInt(p[1].trim());
+                    int courtId = Integer.parseInt(p[2].trim());
+                    String tenSan = p[3].trim();
+                    String tenKhach = p[4].trim();
+                    String sdt = p[5].trim();
+                    String ngayIso = p[6].trim();
+                    int gioTu = Integer.parseInt(p[7].trim());
+                    int gioDen = Integer.parseInt(p[8].trim());
+                    int tienSan = Integer.parseInt(p[9].trim());
+                    int tienCoc = Integer.parseInt(p[10].trim());
+                    String trangThai = p[11].trim();
+                    String maChuoi = p[12].trim();
+                    int phutGiaHan = Integer.parseInt(p[13].trim());
+                    boolean walkin = "1".equals(p[14].trim());
+                    int tienTraTruoc = Integer.parseInt(p[15].trim());
+
+                    LichDatSan b = new LichDatSan(id, courtId, tenSan, tenKhach, sdt,
+                            ngayIso, gioTu, gioDen, tienSan, tienCoc, trangThai, "Nguyễn Văn Hùng");
+                    if (!maChuoi.isEmpty()) b.setMaChuoiCoDinh(maChuoi);
+                    b.setPhutGiaHan(phutGiaHan);
+                    b.setLaKhachVangLai(walkin);
+                    b.setTienTraTruoc(tienTraTruoc);
+                    if ("DANG_CHOI".equals(trangThai)) {
+                        b.setStartTimeMillis(startTimeSan3);
+                    }
+                    sqlBookings.add(b);
+                    if (id >= maxBookingId) maxBookingId = id + 1;
+                } else if ("INVOICE".equals(tag) && p.length >= 12) {
+                    String code = p[1].trim();
+                    String ngayIso = p[2].trim();
+                    String tenSan = p[3].trim();
+                    int tienDichVu = Integer.parseInt(p[5].trim());
+                    int tienCoc = Integer.parseInt(p[6].trim());
+                    int tienQuay = Integer.parseInt(p[7].trim());
+                    boolean walkin = "1".equals(p[8].trim());
+                    String tenKhach = p[9].trim();
+                    String sdt = p[10].trim();
+                    String nvThu = p[11].trim();
+
+                    int courtId = 1;
+                    String digits = tenSan.replaceAll("\\D+", "");
+                    if (!digits.isEmpty()) courtId = Integer.parseInt(digits);
+                    int stfIdx = 0;
+                    for (int i = 0; i < listNhanVien.size(); i++) {
+                        if (listNhanVien.get(i).getHoTen().equalsIgnoreCase(nvThu)) {
+                            stfIdx = i;
+                            break;
+                        }
+                    }
+                    sqlInvoices.add(new HoaDonChiTiet(code, ngayIso, courtId, tenSan, 18, 20,
+                            tenKhach, sdt, walkin, stfIdx, nvThu, tienCoc, tienQuay, tienDichVu,
+                            tienDichVu > 0 ? "Dịch vụ tại sân" : "Không gọi dịch vụ"));
+                    sqlInvCodes.add(code);
+
+                    String seqDigits = code.replaceAll("\\D+", "");
+                    if (!seqDigits.isEmpty()) {
+                        int seqVal = Integer.parseInt(seqDigits);
+                        if (seqVal >= maxInvSeq) maxInvSeq = seqVal + 1;
+                    }
+                } else if ("VIP".equals(tag) && p.length >= 3) {
+                    String phone = p[1].trim();
+                    int pts = Integer.parseInt(p[2].trim());
+                    vipPointsByPhone.put(phone, pts);
+                    if (phone.equals(currentCustomerPhone)) {
+                        customerVipPoints = pts;
+                    }
+                } else if ("VOUCHER".equals(tag) && p.length >= 8) {
+                    Integer fh = p[4].trim().isEmpty() ? null : Integer.parseInt(p[4].trim());
+                    Integer th = p[5].trim().isEmpty() ? null : Integer.parseInt(p[5].trim());
+                    VoucherItem v = new VoucherItem(p[1].trim(), Integer.parseInt(p[2].trim()),
+                            p[3].trim(), fh, th, "1".equals(p[6].trim()));
+                    v.usedCount = Integer.parseInt(p[7].trim());
+                    sqlVouchers.add(v);
+                } else if ("AUDIT".equals(tag) && p.length >= 6) {
+                    sqlAudits.add(new AuditLogItem(p[1].trim(), p[2].trim(), p[3].trim(), p[4].trim(), p[5].trim()));
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        if (!sqlCourts.isEmpty()) {
+            listSan.clear();
+            listSan.addAll(sqlCourts);
+        }
+        if (!sqlServices.isEmpty()) {
+            listDichVu.clear();
+            listDichVu.addAll(sqlServices);
+        }
+        if (!sqlBookings.isEmpty()) {
+            listLichDat.clear();
+            listLichDat.addAll(sqlBookings);
+        }
+        if (!sqlInvoices.isEmpty()) {
+            ArrayList<HoaDonChiTiet> merged = new ArrayList<>(sqlInvoices);
+            for (HoaDonChiTiet old : listTatCaHoaDon) {
+                if (!sqlInvCodes.contains(old.maHoaDon)) {
+                    merged.add(old);
+                }
+            }
+            listTatCaHoaDon.clear();
+            listTatCaHoaDon.addAll(merged);
+        }
+        if (!sqlVouchers.isEmpty()) {
+            listVouchers.clear();
+            listVouchers.addAll(sqlVouchers);
+        }
+        if (!sqlAudits.isEmpty()) {
+            listAuditLogs.clear();
+            listAuditLogs.addAll(sqlAudits);
+        }
+
+        nextEntityId = maxBookingId;
+        nextInvoiceSeq = maxInvSeq;
+
+        // Cập nhật doanh thu hôm nay theo dữ liệu thật
+        String today = getRealTodayIso();
+        int sumCoc = 0, sumQuay = 0, sumSvc = 0;
+        for (HoaDonChiTiet hd : listTatCaHoaDon) {
+            if (today.equals(hd.ngayIso)) {
+                sumCoc += hd.tienCocQR;
+                sumQuay += hd.tienThuTaiQuay;
+                sumSvc += hd.tienDichVu;
+            }
+        }
+        if (sumCoc + sumQuay + sumSvc > 0) {
+            doanhThuCocQR = sumCoc;
+            doanhThuTaiQuay = sumQuay;
+            doanhThuDichVu = sumSvc;
+        }
     }
 
     public static String nowFullStr() {

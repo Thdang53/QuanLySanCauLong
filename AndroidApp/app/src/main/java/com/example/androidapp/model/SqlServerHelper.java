@@ -10,6 +10,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -50,55 +52,77 @@ public class SqlServerHelper {
         void onError(String message);
     }
 
+    public interface BookingIdCallback {
+        void onCreated(int sqlBookingId);
+    }
+
+    public interface SyncCallback {
+        void onSynced(boolean success);
+    }
+
     public void authenticateAsync(final String userOrPhone, final String password, final AuthCallback callback) {
         executor.execute(new Runnable() {
             @Override
             public void run() {
-                try {
-                    String q = "user=" + URLEncoder.encode(userOrPhone.trim(), "UTF-8")
-                            + "&pass=" + URLEncoder.encode(password.trim(), "UTF-8");
-                    URL url = new URL(BASE_URL + "/login?" + q);
-                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(3500);
-                    conn.setReadTimeout(3500);
+                Exception lastEx = null;
+                for (int attempt = 1; attempt <= 2; attempt++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        String q = "user=" + URLEncoder.encode(userOrPhone.trim(), "UTF-8")
+                                + "&pass=" + URLEncoder.encode(password.trim(), "UTF-8");
+                        URL url = new URL(BASE_URL + "/login?" + q);
+                        conn = (HttpURLConnection) url.openConnection();
+                        conn.setRequestMethod("GET");
+                        conn.setUseCaches(false);
+                        conn.setRequestProperty("Connection", "close");
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(10000);
 
-                    int code = conn.getResponseCode();
-                    InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
-                    BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
-                    final String resp = reader.readLine();
-                    reader.close();
+                        int code = conn.getResponseCode();
+                        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                        final String resp = reader.readLine();
+                        reader.close();
 
-                    if (resp != null && resp.startsWith("OK|")) {
-                        String[] parts = resp.split("\\|");
-                        int id = Integer.parseInt(parts[1].trim());
-                        String username = parts[2].trim();
-                        String phone = parts[3].trim();
-                        String fullName = normalizeDisplayName(username, parts[4].trim());
-                        String role = parts[5].trim();
-                        final UserAccount acc = new UserAccount(id, username, phone, fullName, role);
-                        mainHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                callback.onSuccess(acc);
-                            }
-                        });
-                    } else {
-                        mainHandler.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                callback.onError("Sai tài khoản hoặc mật khẩu trong SQL Server!");
-                            }
-                        });
-                    }
-                } catch (final Exception e) {
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            callback.onError("Lỗi kết nối SQL Server Backend (port 8080): " + e.getMessage());
+                        if (resp != null && resp.startsWith("OK|")) {
+                            String[] parts = resp.split("\\|");
+                            int id = Integer.parseInt(parts[1].trim());
+                            String username = parts[2].trim();
+                            String phone = parts[3].trim();
+                            String fullName = normalizeDisplayName(username, parts[4].trim());
+                            String role = parts[5].trim();
+                            final UserAccount acc = new UserAccount(id, username, phone, fullName, role);
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    callback.onSuccess(acc);
+                                }
+                            });
+                            return;
+                        } else if (code == 401) {
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    callback.onError("Sai tài khoản hoặc mật khẩu trong SQL Server!");
+                                }
+                            });
+                            return;
                         }
-                    });
+                    } catch (final Exception e) {
+                        lastEx = e;
+                    } finally {
+                        if (conn != null) {
+                            conn.disconnect();
+                        }
+                    }
                 }
+                final String errMsg = (lastEx != null) ? lastEx.getMessage() : "Không nhận được phản hồi";
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        callback.onError("Lỗi kết nối SQL Server Backend (port 8080): " + errMsg);
+                    }
+                });
             }
         });
     }
@@ -127,8 +151,10 @@ public class SqlServerHelper {
                     URL url = new URL(BASE_URL + "/register?" + q);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(3500);
-                    conn.setReadTimeout(3500);
+                    conn.setUseCaches(false);
+                    conn.setRequestProperty("Connection", "close");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(10000);
 
                     int code = conn.getResponseCode();
                     InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
@@ -212,12 +238,123 @@ public class SqlServerHelper {
     public void createBookingAsync(int courtId, String dateIso, int from, int to, String slot,
                                    int fee, int dep, String status, boolean walkin,
                                    String custName, String phone, int prepaid, String seriesId) {
-        fireGetAsync(ROOT_URL + "/booking/create?court=" + courtId
+        createBookingAsync(courtId, dateIso, from, to, slot, fee, dep, status, walkin,
+                custName, phone, prepaid, seriesId, null);
+    }
+
+    public void createBookingAsync(int courtId, String dateIso, int from, int to, String slot,
+                                   int fee, int dep, String status, boolean walkin,
+                                   String custName, String phone, int prepaid, String seriesId,
+                                   final BookingIdCallback callback) {
+        final String fullUrl = ROOT_URL + "/booking/create?court=" + courtId
                 + "&date=" + enc(dateIso) + "&from=" + from + "&to=" + to
                 + "&slot=" + enc(slot) + "&fee=" + fee + "&dep=" + dep
                 + "&status=" + enc(status) + "&walkin=" + (walkin ? 1 : 0)
                 + "&name=" + enc(custName) + "&phone=" + enc(phone)
-                + "&prepaid=" + prepaid + "&series=" + enc(seriesId));
+                + "&prepaid=" + prepaid + "&series=" + enc(seriesId);
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(fullUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setUseCaches(false);
+                    conn.setRequestProperty("Connection", "close");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(8000);
+                    int code = conn.getResponseCode();
+                    InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+                    if (is != null) {
+                        BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+                        String line = reader.readLine();
+                        reader.close();
+                        if (callback != null && line != null && line.startsWith("OK|")) {
+                            final int newId = Integer.parseInt(line.substring(3).trim());
+                            mainHandler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    callback.onCreated(newId);
+                                }
+                            });
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+        });
+    }
+
+    public void updateBookingStatusAsync(int id, String status, int extraMin, int fee,
+                                         int courtId, String dateIso, int fromHour) {
+        StringBuilder url = new StringBuilder(ROOT_URL + "/booking/update?id=" + id);
+        if (status != null && !status.isEmpty()) url.append("&status=").append(enc(status));
+        if (extraMin >= 0) url.append("&extraMin=").append(extraMin);
+        if (fee >= 0) url.append("&fee=").append(fee);
+        if (courtId > 0) url.append("&court=").append(courtId);
+        if (dateIso != null && !dateIso.isEmpty()) url.append("&date=").append(enc(dateIso));
+        if (fromHour >= 0) url.append("&from=").append(fromHour);
+        fireGetAsync(url.toString());
+    }
+
+    public void saveVoucherAsync(String code, int pct, String desc, Integer fromH, Integer toH, boolean active) {
+        StringBuilder url = new StringBuilder(ROOT_URL + "/voucher/save?code=" + enc(code)
+                + "&pct=" + pct + "&desc=" + enc(desc) + "&active=" + (active ? 1 : 0));
+        if (fromH != null && toH != null) {
+            url.append("&from=").append(fromH).append("&to=").append(toH);
+        }
+        fireGetAsync(url.toString());
+    }
+
+    public void syncAllFromServerAsync(final SyncCallback callback) {
+        executor.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection conn = null;
+                boolean ok = false;
+                final List<String> lines = new ArrayList<>();
+                try {
+                    URL url = new URL(ROOT_URL + "/sync/state");
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setUseCaches(false);
+                    conn.setRequestProperty("Connection", "close");
+                    conn.setConnectTimeout(6000);
+                    conn.setReadTimeout(10000);
+                    int code = conn.getResponseCode();
+                    if (code >= 200 && code < 300) {
+                        BufferedReader reader = new BufferedReader(
+                                new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
+                        String ln;
+                        while ((ln = reader.readLine()) != null) {
+                            ln = ln.trim();
+                            if (!ln.isEmpty()) lines.add(ln);
+                        }
+                        reader.close();
+                        ok = !lines.isEmpty() && "OK|SYNC".equals(lines.get(0));
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+
+                final boolean finalOk = ok;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (finalOk) {
+                            DataStore.applyServerSyncLines(lines);
+                        }
+                        if (callback != null) {
+                            callback.onSynced(finalOk);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     public void createInvoiceAsync(String code, String dateIso, String courtName, int fee, int svc,

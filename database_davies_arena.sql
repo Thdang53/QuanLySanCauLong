@@ -14,6 +14,9 @@ BEGIN
 END
 GO
 
+ALTER DATABASE BadmintonDB SET AUTO_CLOSE OFF;
+GO
+
 USE BadmintonDB;
 GO
 
@@ -168,7 +171,7 @@ DECLARE @TodayIso NVARCHAR(20) = CONVERT(NVARCHAR(10), GETDATE(), 23);
 INSERT INTO DAT_SAN (MaSan, MaNguoiDung, NgayChoi, GioBatDau, GioKetThuc, KhungGio, TienSanTamTinh, TienCoc30PhanTram, TrangThaiDatSan)
 VALUES
     (2, 1, @TodayIso, 19, 21, @TodayIso + N' • 19:00 - 21:00 (2 giờ)', 160000, 48000, N'DA_COC'),
-    (3, 7, @TodayIso, 17, 19, @TodayIso + N' • 17:00 - 19:00 (2 giờ)', 160000, 48000, N'DANG_CHOI'),
+    (3, 1, @TodayIso, 17, 19, @TodayIso + N' • 17:00 - 19:00 (2 giờ)', 160000, 48000, N'DANG_CHOI'),
     (4, 1, @TodayIso, 8,  10, @TodayIso + N' • 08:00 - 10:00 (2 giờ)', 160000, 48000, N'HOAN_THANH');
 
 -- NẠP DỮ LIỆU BẢNG 4: DICH_VU

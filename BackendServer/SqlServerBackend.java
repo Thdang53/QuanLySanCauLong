@@ -3,14 +3,21 @@ import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Backend HTTP Server (Port 8080) kết nối trực tiếp Microsoft SQL Server (.\SQLEXPRESS hoặc .\SQL2025 -> BadmintonDB).
@@ -174,7 +181,7 @@ public class SqlServerBackend {
             }
         });
 
-        // API 7: Tạo đơn đặt sân (Đặt trước hoặc Khách vãng lai)
+        // API 7: Tạo đơn đặt sân (Đặt trước hoặc Khách vãng lai) và trả về MaDatSan thật từ SQL Server
         server.createContext("/api/booking/create", new HttpHandler() {
             @Override
             public void handle(HttpExchange exchange) throws IOException {
@@ -193,14 +200,50 @@ public class SqlServerBackend {
                 int prepaid = parseIntSafe(p.getOrDefault("prepaid", "0"), 0);
                 String series = escapeSql(p.getOrDefault("series", ""));
 
+                String userSubquery = (walkin == 1)
+                        ? "NULL"
+                        : "(SELECT TOP 1 MaNguoiDung FROM NGUOI_DUNG WHERE SoDienThoai = N'" + phone + "')";
                 String sql = "SET NOCOUNT ON; INSERT INTO DAT_SAN (MaSan, MaNguoiDung, NgayChoi, GioBatDau, GioKetThuc, KhungGio, "
                         + "TienSanTamTinh, TienCoc30PhanTram, TrangThaiDatSan, MaChuoiCoDinh, LaKhachVangLai, TenKhachVangLai, SdtKhachVangLai, TienTraTruoc) "
-                        + "VALUES (" + courtId + ", " + (walkin == 1 ? "NULL" : "1") + ", N'" + date + "', " + from + ", " + to
+                        + "VALUES (" + courtId + ", " + userSubquery + ", N'" + date + "', " + from + ", " + to
                         + ", N'" + slot + "', " + fee + ", " + dep + ", N'" + status + "', "
                         + (series.isEmpty() ? "NULL" : "N'" + series + "'") + ", " + walkin
-                        + ", N'" + custName + "', N'" + phone + "', " + prepaid + "); SELECT 'OK|CreatedBooking';";
+                        + ", N'" + custName + "', N'" + phone + "', " + prepaid + "); "
+                        + "SELECT CONCAT('OK|', CAST(SCOPE_IDENTITY() AS INT));";
                 String res = runSqlCmd(sql);
-                sendResponse(exchange, 200, res.contains("OK|") ? "OK|CreatedBooking" : "ERR|BookingFailed");
+                sendResponse(exchange, 200, res.startsWith("OK|") ? res : "ERR|BookingFailed");
+            }
+        });
+
+        // API 7b: Cập nhật trạng thái / gia hạn / tiền sân của đơn đặt sân trong SQL Server
+        server.createContext("/api/booking/update", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                Map<String, String> p = parseQuery(exchange.getRequestURI().getRawQuery());
+                int id = parseIntSafe(p.getOrDefault("id", "0"), 0);
+                String status = escapeSql(p.getOrDefault("status", ""));
+                int extraMin = parseIntSafe(p.getOrDefault("extraMin", "-1"), -1);
+                int fee = parseIntSafe(p.getOrDefault("fee", "-1"), -1);
+                int courtId = parseIntSafe(p.getOrDefault("court", "0"), 0);
+                String date = escapeSql(p.getOrDefault("date", ""));
+                int from = parseIntSafe(p.getOrDefault("from", "-1"), -1);
+
+                List<String> sets = new ArrayList<>();
+                if (!status.isEmpty()) sets.add("TrangThaiDatSan = N'" + status + "'");
+                if (extraMin >= 0) sets.add("PhutGiaHan = " + extraMin);
+                if (fee >= 0) sets.add("TienSanTamTinh = " + fee);
+                if (sets.isEmpty()) {
+                    sendResponse(exchange, 400, "ERR|NoFields");
+                    return;
+                }
+
+                String whereClause = (id > 0)
+                        ? ("MaDatSan = " + id)
+                        : ("MaSan = " + courtId + " AND NgayChoi = N'" + date + "' AND GioBatDau = " + from);
+                String sql = "SET NOCOUNT ON; UPDATE DAT_SAN SET " + String.join(", ", sets)
+                        + " WHERE " + whereClause + "; SELECT 'OK|UpdatedBooking';";
+                String res = runSqlCmd(sql);
+                sendResponse(exchange, 200, res.contains("OK|") ? "OK|UpdatedBooking" : "ERR|UpdateBookingFailed");
             }
         });
 
@@ -251,35 +294,138 @@ public class SqlServerBackend {
             }
         });
 
-        server.setExecutor(null);
+        // API 10: Lưu / Cập nhật Voucher khuyến mãi vào KHUYEN_MAI
+        server.createContext("/api/voucher/save", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                Map<String, String> p = parseQuery(exchange.getRequestURI().getRawQuery());
+                String code = escapeSql(p.getOrDefault("code", "")).toUpperCase();
+                int pct = parseIntSafe(p.getOrDefault("pct", "10"), 10);
+                String desc = escapeSql(p.getOrDefault("desc", ""));
+                int fromH = parseIntSafe(p.getOrDefault("from", "-1"), -1);
+                int toH = parseIntSafe(p.getOrDefault("to", "-1"), -1);
+                int active = parseIntSafe(p.getOrDefault("active", "1"), 1);
+
+                if (code.isEmpty()) {
+                    sendResponse(exchange, 400, "ERR|MissingCode");
+                    return;
+                }
+                String fSql = (fromH >= 0 && toH > fromH) ? String.valueOf(fromH) : "NULL";
+                String tSql = (fromH >= 0 && toH > fromH) ? String.valueOf(toH) : "NULL";
+                String sql = "SET NOCOUNT ON; IF EXISTS (SELECT 1 FROM KHUYEN_MAI WHERE MaCode = N'" + code + "') "
+                        + "UPDATE KHUYEN_MAI SET PhanTramGiam = " + pct + ", MoTa = N'" + desc
+                        + "', GioApDungTu = " + fSql + ", GioApDungDen = " + tSql + ", DangBat = " + active
+                        + " WHERE MaCode = N'" + code + "'; "
+                        + "ELSE INSERT INTO KHUYEN_MAI (MaCode, PhanTramGiam, MoTa, GioApDungTu, GioApDungDen, DangBat) "
+                        + "VALUES (N'" + code + "', " + pct + ", N'" + desc + "', " + fSql + ", " + tSql + ", " + active + "); "
+                        + "SELECT 'OK|SavedVoucher';";
+                String res = runSqlCmd(sql);
+                sendResponse(exchange, 200, res.contains("OK|") ? "OK|SavedVoucher" : "ERR|VoucherFailed");
+            }
+        });
+
+        // API 11: Đồng bộ chiều ĐỌC (SQL Server -> Android App) toàn bộ dữ liệu bền vững khi khởi động lại App / Máy ảo
+        server.createContext("/api/sync/state", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                String sql = "SET NOCOUNT ON; "
+                        + "SELECT CONCAT('COURT|', MaSan, '|', REPLACE(ISNULL(TenSan,N''),'|','/'), '|', REPLACE(ISNULL(MoTa,N''),'|','/'), '|', GiaMoiGio, '|', TrangThai) "
+                        + "FROM SAN_CAU_LONG ORDER BY MaSan ASC; "
+                        + "SELECT CONCAT('SERVICE|', MaDV, '|', REPLACE(ISNULL(TenDV,N''),'|','/'), '|', DonGia, '|', REPLACE(ISNULL(DonViTinh,N''),'|','/'), '|', SoLuongTon, '|', ISNULL(DanhMuc,N'drink')) "
+                        + "FROM DICH_VU ORDER BY MaDV ASC; "
+                        + "SELECT CONCAT('BOOKING|', d.MaDatSan, '|', d.MaSan, '|', REPLACE(ISNULL(s.TenSan, CONCAT(N'Sân ', d.MaSan)),'|','/'), '|', "
+                        + "REPLACE(COALESCE(NULLIF(d.TenKhachVangLai,N''), u.HoTen, N'Nguyễn Minh Khang'),'|','/'), '|', "
+                        + "REPLACE(COALESCE(NULLIF(d.SdtKhachVangLai,N''), u.SoDienThoai, N'0901234567'),'|','/'), '|', "
+                        + "d.NgayChoi, '|', d.GioBatDau, '|', d.GioKetThuc, '|', d.TienSanTamTinh, '|', d.TienCoc30PhanTram, '|', d.TrangThaiDatSan, '|', "
+                        + "ISNULL(d.MaChuoiCoDinh, N''), '|', d.PhutGiaHan, '|', CASE WHEN d.LaKhachVangLai = 1 THEN 1 ELSE 0 END, '|', d.TienTraTruoc) "
+                        + "FROM DAT_SAN d LEFT JOIN SAN_CAU_LONG s ON d.MaSan = s.MaSan LEFT JOIN NGUOI_DUNG u ON d.MaNguoiDung = u.MaNguoiDung "
+                        + "ORDER BY d.MaDatSan DESC; "
+                        + "SELECT CONCAT('INVOICE|', REPLACE(ISNULL(h.MaPhieu,N''),'|','/'), '|', h.NgayLap, '|', REPLACE(ISNULL(h.TenSan,N'Sân 1'),'|','/'), '|', "
+                        + "h.TienSanThucTe, '|', h.TienDichVu, '|', h.TienCocDaTru, '|', h.TienThuTaiQuay, '|', "
+                        + "CASE WHEN h.LaKhachVangLai = 1 THEN 1 ELSE 0 END, '|', REPLACE(ISNULL(h.TenKhachHang,N'Khách hàng'),'|','/'), '|', "
+                        + "REPLACE(ISNULL(h.SdtKhachHang,N''),'|','/'), '|', REPLACE(ISNULL(u.HoTen,N'Nguyễn Văn Hùng'),'|','/')) "
+                        + "FROM HOA_DON h LEFT JOIN NGUOI_DUNG u ON h.NhanVienThu = u.MaNguoiDung ORDER BY h.MaHD DESC; "
+                        + "SELECT CONCAT('VIP|', REPLACE(SoDienThoai,'|',''), '|', DiemVIP) FROM NGUOI_DUNG WHERE VaiTro = N'CUSTOMER'; "
+                        + "SELECT CONCAT('VOUCHER|', MaCode, '|', PhanTramGiam, '|', REPLACE(ISNULL(MoTa,N''),'|','/'), '|', "
+                        + "ISNULL(CAST(GioApDungTu AS NVARCHAR(10)), N''), '|', ISNULL(CAST(GioApDungDen AS NVARCHAR(10)), N''), '|', "
+                        + "CASE WHEN DangBat = 1 THEN 1 ELSE 0 END, '|', SoLanDaDung) FROM KHUYEN_MAI ORDER BY MaKM ASC; "
+                        + "SELECT TOP 40 CONCAT('AUDIT|', REPLACE(ISNULL(ThoiDiem,N''),'|','/'), '|', REPLACE(ISNULL(NguoiThucHien,N''),'|','/'), '|', "
+                        + "REPLACE(ISNULL(VaiTro,N''),'|','/'), '|', REPLACE(ISNULL(HanhDong,N''),'|','/'), '|', REPLACE(ISNULL(ChiTiet,N''),'|','/')) "
+                        + "FROM NHAT_KY_HE_THONG ORDER BY MaNhatKy DESC;";
+                List<String> lines = runSqlCmdLines(sql);
+                StringBuilder sb = new StringBuilder();
+                sb.append("OK|SYNC\n");
+                for (String ln : lines) {
+                    if (ln.startsWith("COURT|") || ln.startsWith("SERVICE|") || ln.startsWith("BOOKING|")
+                            || ln.startsWith("INVOICE|") || ln.startsWith("VIP|")
+                            || ln.startsWith("VOUCHER|") || ln.startsWith("AUDIT|")) {
+                        sb.append(ln).append("\n");
+                    }
+                }
+                sendResponse(exchange, 200, sb.toString());
+            }
+        });
+
+        server.setExecutor(Executors.newCachedThreadPool());
+        runSqlCmd("SET NOCOUNT ON; ALTER DATABASE BadmintonDB SET AUTO_CLOSE OFF; SELECT COUNT(*) FROM NGUOI_DUNG;");
+        ScheduledExecutorService keepAlive = Executors.newSingleThreadScheduledExecutor();
+        keepAlive.scheduleAtFixedRate(new Runnable() {
+            @Override
+            public void run() {
+                runSqlCmd("SET NOCOUNT ON; SELECT 1 FROM NGUOI_DUNG WHERE MaNguoiDung = 1;");
+            }
+        }, 45, 45, TimeUnit.SECONDS);
+
         System.out.println("==================================================");
         System.out.println("SQL Server Backend is running at http://0.0.0.0:8080");
-        System.out.println("Connected to: " + SQL_SERVER + " -> " + DB_NAME);
+        System.out.println("Connected to: " + SQL_SERVER + " -> " + DB_NAME + " (AUTO_CLOSE=OFF, Pre-warmed)");
         System.out.println("==================================================");
         server.start();
     }
 
     private static String runSqlCmd(String query) {
+        List<String> lines = runSqlCmdLines(query);
+        return lines.isEmpty() ? "" : lines.get(0);
+    }
+
+    private static List<String> runSqlCmdLines(String query) {
+        List<String> result = new ArrayList<>();
+        File inFile = null;
+        File outFile = null;
         try {
+            inFile = File.createTempFile("davies_q_", ".sql");
+            outFile = File.createTempFile("davies_o_", ".txt");
+            Files.write(inFile.toPath(), query.getBytes(StandardCharsets.UTF_8));
+
             ProcessBuilder pb = new ProcessBuilder(
-                    "sqlcmd", "-S", SQL_SERVER, "-d", DB_NAME, "-h", "-1", "-W", "-f", "i:65001,o:65001", "-Q", query
+                    "sqlcmd", "-S", SQL_SERVER, "-d", DB_NAME, "-h", "-1", "-W",
+                    "-f", "65001", "-i", inFile.getAbsolutePath(), "-o", outFile.getAbsolutePath()
             );
             pb.redirectErrorStream(true);
             Process p = pb.start();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            String firstLine = "";
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (!line.isEmpty() && firstLine.isEmpty()) {
-                    firstLine = line;
-                }
+            // Drain process stdout/stderr to avoid blocking
+            try (BufferedReader errReader = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8))) {
+                while (errReader.readLine() != null) { /* drain */ }
             }
             p.waitFor();
-            return firstLine;
+
+            List<String> rawLines = Files.readAllLines(outFile.toPath(), StandardCharsets.UTF_8);
+            for (String line : rawLines) {
+                if (line.startsWith("\uFEFF")) {
+                    line = line.substring(1);
+                }
+                line = line.trim();
+                if (!line.isEmpty()) {
+                    result.add(line);
+                }
+            }
         } catch (Exception e) {
-            return "ERR|" + e.getMessage();
+            result.add("ERR|" + e.getMessage());
+        } finally {
+            if (inFile != null) inFile.delete();
+            if (outFile != null) outFile.delete();
         }
+        return result;
     }
 
     private static int parseIntSafe(String val, int fallback) {
@@ -311,6 +457,7 @@ public class SqlServerBackend {
     private static void sendResponse(HttpExchange exchange, int statusCode, String response) throws IOException {
         byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=UTF-8");
+        exchange.getResponseHeaders().set("Connection", "close");
         exchange.sendResponseHeaders(statusCode, bytes.length);
         try (OutputStream os = exchange.getResponseBody()) {
             os.write(bytes);

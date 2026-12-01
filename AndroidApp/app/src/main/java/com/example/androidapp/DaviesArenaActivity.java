@@ -194,6 +194,16 @@ public class DaviesArenaActivity extends AppCompatActivity {
         setupHeaderAndNavActions();
         renderScreen();
         timerHandler.post(timerRunnable);
+
+        // Đồng bộ chiều ĐỌC từ Microsoft SQL Server (BadmintonDB -> App) để giữ nguyên dữ liệu sau khi tắt máy ảo/tắt app
+        sqlHelper.syncAllFromServerAsync(new SqlServerHelper.SyncCallback() {
+            @Override
+            public void onSynced(boolean success) {
+                if (success && !isFinishing() && !isDestroyed()) {
+                    renderScreen();
+                }
+            }
+        });
     }
 
     @Override
@@ -953,7 +963,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
                 String seriesId = okSessions.size() > 1 ? ("S" + DataStore.nextId()) : null;
                 for (int i = okSessions.size() - 1; i >= 0; i--) {
                     DataStore.PlanSession ps = okSessions.get(i);
-                    LichDatSan b = new LichDatSan(
+                    final LichDatSan b = new LichDatSan(
                             DataStore.nextId(), court.getId(), court.getTenSan(),
                             DataStore.currentCustomerName, DataStore.currentCustomerPhone,
                             ps.dateIso, selectedFromHour, selectedToHour,
@@ -967,7 +977,13 @@ public class DaviesArenaActivity extends AppCompatActivity {
                             court.getId(), ps.dateIso, selectedFromHour, selectedToHour,
                             b.getKhungGio(), ps.quote.finalFee, ps.quote.deposit30,
                             "CHO_DUYET", false, DataStore.currentCustomerName,
-                            DataStore.currentCustomerPhone, 0, seriesId != null ? seriesId : "");
+                            DataStore.currentCustomerPhone, 0, seriesId != null ? seriesId : "",
+                            new SqlServerHelper.BookingIdCallback() {
+                                @Override
+                                public void onCreated(int sqlBookingId) {
+                                    b.setId(sqlBookingId);
+                                }
+                            });
                 }
 
                 notifyRoleWithPush("STAFF", "Đơn đặt sân mới",
@@ -1309,6 +1325,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
             }
         }
 
+        sqlHelper.updateBookingStatusAsync(b.getId(), b.getTrangThai(), -1, -1, b.getMaSan(), b.getNgayIso(), b.getGioTu());
         DataStore.addAuditLog(sqlHelper, currentUserName, "Khách hàng", "Hủy lịch đặt",
                 "Đơn #" + b.getId() + " • " + ("MAT_COC".equals(b.getTrangThai()) ? "mất cọc" : "hoàn cọc"));
         DataStore.checkWaitlistOnCancel(b.getMaSan(), b.getNgayIso());
@@ -2613,6 +2630,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
         b.setStartTimeMillis(System.currentTimeMillis());
         c.setTrangThai("DANG_CHOI");
         sqlHelper.updateCourtAsync(c.getId(), c.getGiaMoiGio(), "DANG_CHOI");
+        sqlHelper.updateBookingStatusAsync(b.getId(), "DANG_CHOI", -1, -1, b.getMaSan(), b.getNgayIso(), b.getGioTu());
 
         notifyRoleWithPush("CUSTOMER", "Bắt đầu tính giờ chơi", c.getTenSan() + " đã được mở tại quầy.");
         DataStore.addAuditLog(sqlHelper, currentUserName, "Nhân viên", "Check-in mở sân",
@@ -2780,7 +2798,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
                     fee += DataStore.getHourPrice(court, today, h0 + k);
                 }
 
-                LichDatSan b = new LichDatSan(
+                final LichDatSan b = new LichDatSan(
                         DataStore.nextId(), court.getId(), court.getTenSan(),
                         name, phone, today, h0, h0 + chosenHours[0], fee, 0, "DANG_CHOI",
                         DataStore.listNhanVien.get(currentStaffIdx).getHoTen());
@@ -2792,7 +2810,13 @@ public class DaviesArenaActivity extends AppCompatActivity {
                 court.setTrangThai("DANG_CHOI");
                 sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "DANG_CHOI");
                 sqlHelper.createBookingAsync(court.getId(), today, h0, h0 + chosenHours[0],
-                        b.getKhungGio(), fee, 0, "DANG_CHOI", true, name, phone, b.getTienTraTruoc(), "");
+                        b.getKhungGio(), fee, 0, "DANG_CHOI", true, name, phone, b.getTienTraTruoc(), "",
+                        new SqlServerHelper.BookingIdCallback() {
+                            @Override
+                            public void onCreated(int sqlBookingId) {
+                                b.setId(sqlBookingId);
+                            }
+                        });
 
                 DataStore.addAuditLog(sqlHelper, currentUserName, "Nhân viên", "Mở sân vãng lai",
                         court.getTenSan() + " • " + name + " (" + phone + ") • " + chosenHours[0] + " giờ • "
@@ -3107,6 +3131,8 @@ public class DaviesArenaActivity extends AppCompatActivity {
                 booking.setNhanVienThu(cashierName);
                 court.setTrangThai("TRONG");
                 sqlHelper.updateCourtAsync(court.getId(), court.getGiaMoiGio(), "TRONG");
+                sqlHelper.updateBookingStatusAsync(booking.getId(), "HOAN_THANH", -1, -1,
+                        booking.getMaSan(), booking.getNgayIso(), booking.getGioTu());
 
                 // Cập nhật số lượng bán chạy
                 for (Map.Entry<Integer, Integer> e : booking.serviceQtyMap.entrySet()) {
@@ -3321,6 +3347,8 @@ public class DaviesArenaActivity extends AppCompatActivity {
             b.setPhutGiaHan(b.getPhutGiaHan() + ext.extraMinutes);
             b.setTienSan(b.getTienSan() + addFee);
             ext.status = "OK";
+            sqlHelper.updateBookingStatusAsync(b.getId(), b.getTrangThai(), b.getPhutGiaHan(), b.getTienSan(),
+                    b.getMaSan(), b.getNgayIso(), b.getGioTu());
             notifyRoleWithPush("CUSTOMER", "Gia hạn thành công!",
                     b.getTenSan() + " +" + ext.extraMinutes + " phút • phụ thu " + formatMoney(addFee));
             DataStore.addAuditLog(sqlHelper, currentUserName, "Nhân viên", "Gia hạn giờ chơi",
@@ -3442,6 +3470,7 @@ public class DaviesArenaActivity extends AppCompatActivity {
             x.setTrangThai("DA_COC");
             sumDep += x.getTienCoc30();
             DataStore.doanhThuCocQR += x.getTienCoc30();
+            sqlHelper.updateBookingStatusAsync(x.getId(), "DA_COC", -1, -1, x.getMaSan(), x.getNgayIso(), x.getGioTu());
             SanCauLong c = DataStore.findCourtById(x.getMaSan());
             if (c != null && today.equals(x.getNgayIso()) && "TRONG".equals(c.getTrangThai())) {
                 c.setTrangThai("DA_DAT");

@@ -107,6 +107,7 @@ public class LichDatSan {
     }
 
     public int getId() { return id; }
+    public void setId(int id) { this.id = id; }
     public int getMaSan() { return maSan; }
     public String getTenSan() { return tenSan; }
     public String getTenKhach() { return tenKhach; }

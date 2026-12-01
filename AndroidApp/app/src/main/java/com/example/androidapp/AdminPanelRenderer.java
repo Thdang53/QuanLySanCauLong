@@ -1436,6 +1436,7 @@ public class AdminPanelRenderer {
                 @Override
                 public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
                     v.active = isChecked;
+                    act.sqlHelper.saveVoucherAsync(v.code, v.pct, v.desc, v.fromHour, v.toHour, v.active);
                     DataStore.addAuditLog(act.sqlHelper, act.currentUserName, "Chủ sân",
                             "Bật/tắt mã khuyến mãi", v.code + " → " + (isChecked ? "Bật" : "Tắt"));
                 }
@@ -1526,6 +1527,7 @@ public class AdminPanelRenderer {
                 }
                 String desc = "Giảm " + pct + "%" + (fh != null && th != null ? (" khung " + fh + "–" + th + "h") : " tiền sân");
                 DataStore.listVouchers.add(new DataStore.VoucherItem(c, pct, desc, fh, th, true));
+                act.sqlHelper.saveVoucherAsync(c, pct, desc, fh, th, true);
                 DataStore.addAuditLog(act.sqlHelper, act.currentUserName, "Chủ sân", "Tạo mã khuyến mãi", c + " (-" + pct + "%)");
                 dlg.dismiss();
                 act.renderScreen();
