@@ -1,5 +1,6 @@
 package com.example.androidapp.model;
 
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -16,13 +17,32 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Kết nối từ Android Emulator (10.0.2.2:8080) tới Backend Server & Microsoft SQL Server (BadmintonDB).
+ * Kết nối từ Android (tự động nhận diện Máy ảo Emulator -> 10.0.2.2:8080 hoặc Điện thoại thật qua USB adb reverse -> 127.0.0.1:8080)
+ * tới Backend Server & Microsoft SQL Server (BadmintonDB).
  */
 public class SqlServerHelper {
 
-    private static final String ROOT_URL = "http://10.0.2.2:8080/api";
+    private static final String ROOT_URL = resolveRootUrl();
     private static final String BASE_URL = ROOT_URL + "/auth";
     private static final String ADMIN_URL = ROOT_URL + "/admin";
+
+    private static String resolveRootUrl() {
+        String fp = Build.FINGERPRINT != null ? Build.FINGERPRINT.toLowerCase() : "";
+        String model = Build.MODEL != null ? Build.MODEL.toLowerCase() : "";
+        String product = Build.PRODUCT != null ? Build.PRODUCT.toLowerCase() : "";
+        String brand = Build.BRAND != null ? Build.BRAND.toLowerCase() : "";
+        String hardware = Build.HARDWARE != null ? Build.HARDWARE.toLowerCase() : "";
+        boolean isEmulator = fp.startsWith("generic")
+                || fp.contains("emulator")
+                || model.contains("emulator")
+                || model.contains("android sdk built for")
+                || product.contains("sdk")
+                || product.contains("emulator")
+                || hardware.contains("ranchu")
+                || hardware.contains("goldfish")
+                || (brand.startsWith("generic") && Build.DEVICE != null && Build.DEVICE.toLowerCase().startsWith("generic"));
+        return isEmulator ? "http://10.0.2.2:8080/api" : "http://127.0.0.1:8080/api";
+    }
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
