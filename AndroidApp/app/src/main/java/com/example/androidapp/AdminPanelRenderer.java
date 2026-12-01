@@ -75,11 +75,12 @@ public class AdminPanelRenderer {
         int dIdx = DataStore.getMondayDayIndex(selDate);
         String dayLabel = DataStore.DAYS_SHORT[dIdx] + ", " + DataStore.formatIsoToVN(selDate);
 
-        // 1. Thanh điều hướng ngày ‹ Ngày + DatePicker ›
+        // 1. Thanh điều hướng ngày hiện đại: nút tròn bo góc trái/phải + pill ngày ở giữa (bỏ dòng chữ phụ)
         LinearLayout navCard = act.createCard();
+        navCard.setPadding(act.dp(12), act.dp(10), act.dp(12), act.dp(10));
         LinearLayout navRow = act.createHorizontalRow();
 
-        AppCompatButton btnPrev = act.createSmallButton("‹");
+        TextView btnPrev = createDateNavArrowButton("‹");
         btnPrev.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -90,22 +91,26 @@ public class AdminPanelRenderer {
         navRow.addView(btnPrev);
 
         LinearLayout centerDate = new LinearLayout(act);
-        centerDate.setOrientation(LinearLayout.VERTICAL);
+        centerDate.setOrientation(LinearLayout.HORIZONTAL);
         centerDate.setGravity(Gravity.CENTER);
-        centerDate.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(0, act.dp(42), 1f);
+        cLp.leftMargin = act.dp(10);
+        cLp.rightMargin = act.dp(10);
+        centerDate.setLayoutParams(cLp);
+        centerDate.setPadding(act.dp(14), 0, act.dp(14), 0);
+
+        GradientDrawable centerBg = new GradientDrawable();
+        centerBg.setColor(DataStore.isDarkMode ? Color.parseColor("#132D27") : Color.parseColor("#F0FDF9"));
+        centerBg.setCornerRadius(act.dp(14));
+        centerBg.setStroke(act.dp(1), DataStore.isDarkMode ? Color.parseColor("#245247") : Color.parseColor("#CCFBF1"));
+        centerDate.setBackground(centerBg);
 
         TextView tvDateLbl = new TextView(act);
-        tvDateLbl.setText("📅  " + dayLabel);
+        tvDateLbl.setText("📅  " + dayLabel + "  ▾");
         tvDateLbl.setTextColor(act.colInk());
-        tvDateLbl.setTextSize(15f);
+        tvDateLbl.setTextSize(14.5f);
         tvDateLbl.setTypeface(null, Typeface.BOLD);
         centerDate.addView(tvDateLbl);
-
-        TextView tvPickHint = new TextView(act);
-        tvPickHint.setText("Chạm để chọn lịch ngày khác");
-        tvPickHint.setTextColor(act.colMut());
-        tvPickHint.setTextSize(11.5f);
-        centerDate.addView(tvPickHint);
 
         centerDate.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -121,7 +126,7 @@ public class AdminPanelRenderer {
         });
         navRow.addView(centerDate);
 
-        AppCompatButton btnNext = act.createSmallButton("›");
+        TextView btnNext = createDateNavArrowButton("›");
         btnNext.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -394,6 +399,26 @@ public class AdminPanelRenderer {
                 }
             });
         }
+    }
+
+    private TextView createDateNavArrowButton(String symbol) {
+        TextView btn = new TextView(act);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(act.dp(42), act.dp(42));
+        btn.setLayoutParams(lp);
+        btn.setGravity(Gravity.CENTER);
+        btn.setText(symbol);
+        btn.setTextSize(22f);
+        btn.setTypeface(null, Typeface.BOLD);
+        btn.setTextColor(DataStore.isDarkMode ? Color.parseColor("#5EEAD4") : Color.parseColor("#0F766E"));
+        btn.setPadding(0, 0, 0, act.dp(2));
+
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(DataStore.isDarkMode ? Color.parseColor("#183932") : Color.parseColor("#E6F7F3"));
+        bg.setCornerRadius(act.dp(14));
+        bg.setStroke(act.dp(1), DataStore.isDarkMode ? Color.parseColor("#2A5E53") : Color.parseColor("#99E6D4"));
+        btn.setBackground(bg);
+        btn.setElevation(act.dp(2));
+        return btn;
     }
 
     private View createMiniBreakdownCard(String label, int amount, boolean rightMargin) {
